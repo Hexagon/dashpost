@@ -39,5 +39,21 @@ Both services are configured with environment variables, set in their systemd un
 | `DASHPOST_AUTH_ALLOW_FILE` | `~/.config/dashpost-auth/allow` | the allowlist |
 | `DASHPOST_AUTH_SECRET_FILE` | `~/.config/dashpost-auth/secret` | cookie secret, created on first start |
 | `DASHPOST_AUTH_WEB` | `web` | the login page files |
+| `DASHPOST_AUTH_INSECURE_COOKIE` | `0` | `1` drops the cookie's `Secure` flag; only for local testing over plain http |
+
+`dashpost serve` reads the same allowlist and cookie secret (`DASHPOST_AUTH_ALLOW_FILE`,
+`DASHPOST_AUTH_SECRET_FILE`), so logged-in users can read through the API and use the API keys page. Run both
+services as the same user, or point both at the same files.
+
+## dashpost-publish
+
+The local publish script, run on the server as the service user:
+
+| Variable | Default | |
+|---|---|---|
+| `DASHPOST_ROOT` | `/var/www/dashpost/dashboard` | the version store |
+| `DASHPOST_SITE_URL` | – (required) | e.g. `https://example.com/dashboard`; checked to require login before anything is written |
+| `DASHPOST_SITE` | `site/` next to the script | where `_shared/` and the start page are copied from |
+| `DASHPOST_BIN` | `target/release/dashpost` next to the script | the `dashpost` binary |
 
 The URL prefix `/dashboard/` is fixed in this version.

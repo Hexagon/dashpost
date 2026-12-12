@@ -52,5 +52,16 @@ curl -s -o /dev/null -w '%{http_code}\n' https://example.com/dashboard/         
 
 ## Upgrade
 
-Install the new version, copy the binaries again and restart both services. The client that the server hands
-out is built into the binary, so it updates with it.
+1. Install the new version (`cargo install dashpost --locked`, or a release binary).
+2. Run `dashpost setup` again into a new directory, and from there copy the binaries, `bin/`, `web/`, `site/` and
+   `examples/` to `/opt/dashpost` as in step 2 of `INSTALL.md`.
+3. Restart both services: `sudo systemctl restart dashpost dashpost-auth`.
+4. Update the shared runtime (`dash.js`, the theme, the start page and the API keys page) in the store:
+
+   ```sh
+   sudo -u dashpost env DASHPOST_ROOT=/var/www/dashpost/dashboard DASHPOST_SITE_URL=https://example.com/dashboard \
+     DASHPOST_SITE=/opt/dashpost/site DASHPOST_BIN=/opt/dashpost/bin/dashpost /opt/dashpost/bin/dashpost-publish --shared
+   ```
+
+The client and the skill that the server hands out are built into the binary, so they update with step 3. Read
+the [changelog](https://github.com/Hexagon/dashpost/blob/main/CHANGELOG.md) for changes to the configuration.

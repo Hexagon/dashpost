@@ -93,6 +93,9 @@ framför med TLS (`deploy/nginx-dashpost.conf`).
 | `GET /health` | ingen | 204 (för övervakning, avslöjar inget) |
 | `GET /whoami` | nyckel | nyckelns id, namn, scope, läge och utgång |
 | `GET /client/dashpost-push` | nyckel eller session | klientskriptet |
+| `GET /client/dashpost-skill` | nyckel eller session | agentskillet (`skills/dashpost/SKILL.md`, inbyggt i binären) |
+| `GET /client/<namn>` | nyckel eller session | extra skript från `DASHPOST_CLIENTS_DIR` |
+| `GET, POST /keys`, `POST /keys/<id>/revoke` | **bara session** | egna nycklar på webben (se nedan) |
 | `GET /d` | nyckel eller session | dashboards som nyckeln får se |
 | `GET /d/<namn>/versions` | nyckel (scope) eller session | versionslistan |
 | `GET /d/<namn>/versions/<version\|current>/manifest` | nyckel (scope) eller session | versionens dashboard.json |
@@ -108,7 +111,7 @@ Svar på publicering:
 ```
 
 Fel har formen `{"error": "<kod>", "message": "<text>"}` med 400 (`invalid`), 401 (`key_required`, `bad_key`),
-403 (`out_of_scope`, `browser`), 404, 413 (för stor), 429 (`rate_limited`), 503 (`busy`) och 507 (`quota`).
+403 (`out_of_scope`, `browser`), 404 (`not_found`), 413 (för stor), 429 (`rate_limited`), 503 (`busy`) och 507 (`quota`).
 Serverfel (500) skickar ingen detalj ut. Detaljen finns i loggen.
 
 **Klient:** `bin/dashpost-push` behöver bara bash, curl och tar (`--help` visar allt). Exempel:

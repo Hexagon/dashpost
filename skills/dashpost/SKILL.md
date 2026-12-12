@@ -23,7 +23,7 @@ curl -fsS -H @<(printf 'Authorization: Bearer %s\n' "$DASHPOST_KEY") \
 
 - mode `full`: you may create dashboards and publish everything (HTML, JS, CSS, data).
 - mode `data`: you may only change `data/*.{json,csv,tsv,txt}` and the date; the page comes from the current
-  version. The client sends only those files by itself.
+  version. The client sends only those files by itself. A data key cannot create a new dashboard.
 
 ## 2a. A new dashboard (full key)
 
@@ -81,5 +81,6 @@ The server answers `{"error": "<code>", "message": "…"}`:
 - `invalid`: fix what the message names and publish again.
 - `out_of_scope`: the key does not cover that dashboard. `key_required`, `bad_key`: the key is missing, wrong,
   expired or revoked. Tell the user; don't retry.
+- `not_found`: no such dashboard or version (check `--list` and `--versions`).
 - `rate_limited`, `busy`: wait a minute and retry once.
 - `quota`: tell the user.
