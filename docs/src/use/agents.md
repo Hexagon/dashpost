@@ -27,18 +27,28 @@ DASHPOST_KEY=dpk_…
 **2. The skill**
 
 The skill teaches Claude the whole job: get the client, check the key, create or download a dashboard, validate,
-publish, report the link, and what each error means. Your server hands out the version that matches it:
+publish, report the link, and what each error means. Your server hands out the version that matches it, to anyone
+with a key:
 
 ```sh
-mkdir -p ~/.claude/skills/dashpost && curl -fsS -H "Authorization: Bearer $DASHPOST_KEY" \
+mkdir -p ~/.claude/skills/dashpost && curl -fsS -H @<(printf 'Authorization: Bearer %s\n' "$DASHPOST_KEY") \
   "$DASHPOST_URL/client/dashpost-skill" -o ~/.claude/skills/dashpost/SKILL.md
 ```
 
-| Where Claude runs | Run it |
+| Where Claude runs | Install it |
 |---|---|
-| cloud environment | in the environment's **Setup script**, so every new session has the skill |
-| your machine | once, in a terminal |
+| your machine | run the command once in a terminal |
 | a repository's sessions | save the file as `.claude/skills/dashpost/SKILL.md` in the repository and commit it |
+| cloud sessions and scheduled tasks without the file in a repository | let the session run the command itself: put the sentence below first in the prompt |
+
+```text
+If the dashpost skill is not installed, install it with the command from $DASHPOST_URL/client/dashpost-skill
+(curl with "Authorization: Bearer $DASHPOST_KEY", saved to ~/.claude/skills/dashpost/SKILL.md) and read the file.
+```
+
+Don't put the command in a cloud environment's **Setup script**: the setup script runs without the environment's
+variables, so `$DASHPOST_KEY` is empty there and the server answers 401. With `curl -f` that failure is easy to
+miss, and sessions then start without the skill.
 
 **3. Ask**
 
@@ -51,21 +61,36 @@ Claude answers with the dashboard's address and the version.
 
 ## On a schedule
 
-Create a scheduled task in the same environment and describe the job. For example:
+Create a scheduled task in the same environment and describe the job. A scheduled task starts a fresh session,
+so let it install the skill first. For example:
 
 ```text
-Every Monday: update the "sales" dashboard with the dashpost skill.
+Every Monday: update the "sales" dashboard with the dashpost skill. If the skill is not installed, fetch it
+from $DASHPOST_URL/client/dashpost-skill with the key in $DASHPOST_KEY, save it to
+~/.claude/skills/dashpost/SKILL.md and read it.
 1. Fetch last week's figures from <source> and write them as a JSON array of
-   {"month": "YYYY-MM", "region": "...", "value": number} to data/sales.json.
-2. Publish with the note "Week <ISO week>" (validate with --check first).
+   {"month": "YYYY-MM", "region": "...", "value": number} to /tmp/sales/data/sales.json.
+2. Validate with --check, then publish with the note "Week <ISO week>".
 3. Reply in three lines: what changed since last week, the new version, or the error the API gave.
 ```
 
 Run it once by hand and open the dashboard. Each later run adds a version; the dropdown shows the whole history.
 
-**Which key for a schedule?** If the task only refreshes numbers, give its environment a *data only* key for that
-dashboard: then even a task tricked by something it read can only change numbers, which a rollback undoes. Make
-the page itself with a full key in a normal session first.
+A scheduled task's prompt can only be changed where it was made: on its page under scheduled tasks, or in the
+conversation it posts into. Another session cannot edit it, so keep the dashpost steps short and let the skill
+carry the details; then a newer skill improves every task without touching the prompts.
+
+**Which key for a schedule?** If the task only refreshes numbers, give it a *data only* key for that dashboard:
+then even a task tricked by something it read can only change numbers, which a rollback undoes. Make the page
+itself with a full key in a normal session first.
+
+The simplest setup is a separate environment for scheduled tasks whose `DASHPOST_KEY` is the data key. If the
+same environment also needs a full key for interactive work, store the data key in a second variable (say
+`DASHPOST_DATA_KEY`) and tell the task to use it, for example: *"Use the data key: run every dashpost-push command
+as `DASHPOST_KEY="$DASHPOST_DATA_KEY" /tmp/dashpost-push …`, and fetch the client and the skill with
+`$DASHPOST_DATA_KEY`."* A prefix like that does not reach a `curl` on the same line, whose `$DASHPOST_KEY` is
+expanded first, so name the data key variable in the curl itself. Check which key a session uses with
+`/tmp/dashpost-push --whoami` (`"mode": "data"`).
 
 ## Other schedulers
 

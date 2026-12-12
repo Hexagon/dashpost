@@ -6,6 +6,12 @@ GitHub release notes.
 
 ## [Unreleased]
 
+### Fixed
+
+- Docs and the API keys page no longer tell you to install the skill from a cloud environment's setup script,
+  which runs without the environment's variables and so gets a 401. Scheduled tasks install it themselves, and
+  the agents page explains how to give a schedule a data key next to a full one.
+
 ## [0.2.0] - 2026-12-12
 
 ### Changed

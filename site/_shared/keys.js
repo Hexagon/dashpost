@@ -66,7 +66,7 @@ function showNew(k) {
   const host = location.origin;
   $("env").textContent = `DASHPOST_URL=${API}\nDASHPOST_KEY=${k.key}`;
   $("skill").textContent =
-    `mkdir -p ~/.claude/skills/dashpost && curl -fsS -H "Authorization: Bearer $DASHPOST_KEY" \\\n` +
+    `mkdir -p ~/.claude/skills/dashpost && curl -fsS -H @<(printf 'Authorization: Bearer %s\\n' "$DASHPOST_KEY") \\\n` +
     `  "$DASHPOST_URL/client/dashpost-skill" -o ~/.claude/skills/dashpost/SKILL.md`;
   $("ask").textContent = k.mode === "full"
     ? `Use the dashpost skill to publish a dashboard called "sales" on ${host} that shows <what you want>.`

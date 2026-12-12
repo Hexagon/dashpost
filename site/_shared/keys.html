@@ -46,7 +46,7 @@
     shell profile, or <code>.claude/settings.json</code> under <code>"env"</code>.</p>
     <div class="copy"><pre id="env"></pre><button data-copy="env">Copy</button></div>
     <h3>2. Install the dashpost skill</h3>
-    <p>In the environment's <b>Setup script</b> (so every session has it), or once in a terminal on your machine:</p>
+    <p>Once in a terminal on your machine, or commit it as <code>.claude/skills/dashpost/SKILL.md</code> in a repository. In cloud sessions and scheduled tasks, ask Claude to run it first in the prompt: a cloud environment's setup script runs without the environment's variables, so the key is empty there.</p>
     <div class="copy"><pre id="skill"></pre><button data-copy="skill">Copy</button></div>
     <h3>3. Ask Claude</h3>
     <p>In any session or scheduled task, for example:</p>
