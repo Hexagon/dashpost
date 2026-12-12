@@ -1,0 +1,24 @@
+# systemd-tjänst för dashpost-auth (rootcard-inloggning, nginx auth_request). Exempel: anpassa sökvägar och origin.
+# Installera som /etc/systemd/system/dashpost-auth.service, eller som användartjänst (ta bort User=).
+[Unit]
+Description=dashpost-auth: rootcard login for dashpost (nginx auth_request)
+After=network-online.target
+
+[Service]
+User=dashpost
+Environment=DASHPOST_AUTH_LISTEN=127.0.0.1:7790
+Environment=DASHPOST_AUTH_ORIGINS=https://example.com
+Environment=DASHPOST_AUTH_HOST=https://rootcard.org
+Environment=DASHPOST_AUTH_REALMS=global
+Environment=DASHPOST_AUTH_DAYS=30
+Environment=DASHPOST_AUTH_WEB=/opt/dashpost/web
+# Allowlist och kakhemlighet: ~/.config/dashpost-auth/{allow,secret} (standard),
+# eller DASHPOST_AUTH_ALLOW_FILE / DASHPOST_AUTH_SECRET_FILE.
+ExecStart=/opt/dashpost/bin/dashpost-auth
+Restart=on-failure
+RestartSec=3
+MemoryMax=100M
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

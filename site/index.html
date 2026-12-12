@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dashboards</title>
+<link rel="stylesheet" href="_shared/theme.css">
+<style>
+.dl h1{font-family:var(--font-anthropic-serif);font-weight:400;font-size:var(--cds-font-size-title);margin:0 0 var(--cds-gap-xl)}
+.dl ul{list-style:none;margin:0;padding:0;display:grid;gap:var(--cds-gap-md);grid-template-columns:repeat(auto-fill,minmax(280px,1fr))}
+.dl li a{display:block;height:100%;background:var(--color-panel);border:1px solid var(--color-border-line);border-radius:var(--cds-radius);padding:var(--cds-pad-lg);color:inherit;text-decoration:none}
+.dl li a:hover{border-color:var(--color-fg-muted)}
+.dl b{display:block;font-size:var(--cds-font-size-heading);margin-bottom:var(--cds-gap-xs)}
+.dl p{margin:0;font-size:var(--cds-font-size-body);color:var(--color-fg-muted)}
+.dl small{display:block;margin-top:var(--cds-gap-sm);font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
+</style>
+</head>
+<body>
+<nav class="dash-bar"><span>dashpost</span><a href="_auth/logout">Logga ut</a></nav>
+<main class="dash-main dl">
+<h1>Dashboards</h1>
+<ul id="list"><li>Laddar…</li></ul>
+</main>
+<script>
+fetch('dashboards.json', {cache: 'no-cache'}).then((r) => r.json()).then((list) => {
+  const ul = document.getElementById('list');
+  ul.replaceChildren();
+  list.sort((a, b) => a.title.localeCompare(b.title, 'sv')).forEach((d) => {
+    const li = document.createElement('li'), a = document.createElement('a');
+    a.href = encodeURIComponent(d.id) + '/';
+    const b = document.createElement('b'); b.textContent = d.title;
+    const p = document.createElement('p'); p.textContent = d.description || '';
+    const s = document.createElement('small'); s.textContent = (d.updated ? 'Uppdaterad ' + d.updated : '') + (d.versions > 1 ? ' · ' + d.versions + ' versioner' : '');
+    a.append(b, p, s); li.append(a); ul.append(li);
+  });
+  if (!list.length) ul.textContent = 'Inga dashboards publicerade.';
+}).catch(() => { document.getElementById('list').textContent = 'Kunde inte läsa listan.'; });
+</script>
+</body>
+</html>

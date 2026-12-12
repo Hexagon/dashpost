@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Logga in – dashpost</title>
+<link rel="stylesheet" href="static/login.css">
+<script type="module" src="static/login.js"></script>
+</head>
+<body>
+<main>
+  <h1>dashpost</h1>
+  <p class="lead">Logga in med ditt rootcard.</p>
+  <form id="form" autocomplete="on">
+    <label for="handle">Rootcard-id</label>
+    <input id="handle" name="username" autocomplete="username" placeholder="Namn#TAGG" required spellcheck="false" autocapitalize="off">
+    <label for="password">Lösenord</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <button id="submit" type="submit">Logga in</button>
+    <p id="status" role="status" aria-live="polite"></p>
+  </form>
+  <p class="note">Lösenordet lämnar aldrig webbläsaren. Det låser upp ditt valv hos ditt rootcard-hem, och sajten får bara
+  ett signerat bevis på att det är du. Bara konton som är upplagda för dashboarden släpps in.</p>
+</main>
+</body>
+</html>

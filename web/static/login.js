@@ -1,0 +1,191 @@
+// Inloggning till /dashboard/ med ett rootcard vars hem är en annan värd (t.ex. rootcard.org).
+// Flödet för "rootcard från en annan värd":
+//   1. POST challenge hos dashpost-auth → nonce
+//   2. slå upp id:t hos värden, hämta och verifiera loggen här, hitta hemmet
+//   3. lås upp valvet hos hemmet med lösenordet (lösenordet lämnar aldrig webbläsaren)
+//   4. signera ett kontobevis för {"login":"dashpost","nonce":…} till sidans origin
+//   5. POST login hos dashpost-auth, som själv hämtar den nyaste loggen från hemmet och kontrollerar beviset.
+import {
+  API_VERSION,
+  base64urlDecode,
+  base64urlEncode,
+  canonicalString,
+  ed25519Sign,
+  fetchMessage,
+  handleMatches,
+  parseChallenge,
+  parseHandle,
+  prove,
+  statementChallenge,
+  verifyLog,
+} from "./vendor/rootcard/src/index.js";
+import { deriveLockSecrets, unlockVault } from "./vendor/rootcard/src/vault-index.js";
+
+const BASE = "/dashboard/_auth";
+const now = () => Math.floor(Date.now() / 1000);
+
+class LoginError extends Error {
+  constructor(code, status) {
+    super(code);
+    this.code = code;
+    this.status = status;
+  }
+}
+
+const MESSAGES = {
+  bad_handle: "Skriv hela id:t, t.ex. Namn#TAGG.",
+  unknown_account: "Hittade inget rootcard med det id:t.",
+  wrong_password: "Fel lösenord.",
+  account_retired: "Det här rootcardet är avslutat.",
+  realm_not_accepted: "Rootcardet hör till en realm som inte tas emot här.",
+  not_allowed: "Det här rootcardet har inte tillgång till dashboarden.",
+  unreachable: "Kunde inte nå servern. Försök igen.",
+  rate_limited: "För många försök. Vänta en stund.",
+  upstream: "Kunde inte hämta rootcardet från hemmet. Försök igen.",
+  bad_nonce: "Inloggningen tog för lång tid. Försök igen.",
+};
+
+async function call(url, method = "GET", body) {
+  let res;
+  try {
+    res = await fetch(url, {
+      method,
+      headers: body ? { "Content-Type": "application/json" } : {},
+      body: body ? JSON.stringify(body) : undefined,
+      credentials: url.startsWith("/") ? "same-origin" : "omit",
+      cache: "no-store",
+    });
+  } catch {
+    throw new LoginError("unreachable");
+  }
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+  if (!res.ok) throw new LoginError(data?.error ?? data?.code ?? `http_${res.status}`, res.status);
+  return data;
+}
+
+const api = (base, method, path, body) => call(`${base}/${API_VERSION}${path}`, method, body);
+
+/** Lås upp valvet hos hemmet (`home`) med lösenordet ([FET-1]). Anroparen nollar resultatet med forget. */
+async function unlock(home, account, state, password) {
+  const hints = await api(home, "GET", `/id/${account}/locks`);
+  const lock = hints.locks?.[0];
+  if (!lock) throw new LoginError("bad_locks");
+  const kdf = { m: lock.kdf.m, t: lock.kdf.t, p: lock.kdf.p };
+  const secrets = await deriveLockSecrets(account, lock.id, password, kdf, base64urlDecode(lock.kdf.salt));
+  let vault;
+  try {
+    const ch = parseChallenge(await api(home, "POST", `/id/${account}/challenge`, { purpose: "fetch" }));
+    const sig = await ed25519Sign(secrets.authSeed, fetchMessage(account, ch.host, lock.id, ch.nonce, home));
+    vault = (await api(home, "POST", `/id/${account}/fetch`, { lock: lock.id, nonce: ch.nonce, url: home, sig: base64urlEncode(sig) })).vault;
+  } catch (e) {
+    if (e.code === "bad_signature") throw new LoginError("wrong_password", e.status);
+    throw e;
+  } finally {
+    secrets.authSeed.fill(0);
+    secrets.boxSecret.fill(0);
+  }
+  return unlockVault(vault, state, { lock: lock.id, password });
+}
+
+function forget(unlocked) {
+  unlocked.contents.accountSeed.fill(0);
+  unlocked.lockSeed.fill(0);
+  unlocked.vaultKey.fill(0);
+}
+
+async function signIn(typed, password, step) {
+  let parsed;
+  try {
+    parsed = parseHandle(typed);
+  } catch {
+    throw new LoginError("bad_handle");
+  }
+  step("Hämtar rootcardet…");
+  const offer = await call(`${BASE}/challenge`, "POST");
+  const host = offer.host;
+  const desc = await api(host, "GET", "/host");
+  const realms = (desc.realms ?? []).map((r) => r.realm).filter((r) => offer.realms.includes(r));
+  if (!realms.length) throw new LoginError("realm_not_accepted");
+  let found = null;
+  for (const realm of realms) {
+    try {
+      found = await api(host, "GET", `/id/lookup?realm=${encodeURIComponent(realm)}&handle=${encodeURIComponent(typed)}`);
+      break;
+    } catch (e) {
+      if (e.code !== "unknown_account") throw e;
+    }
+  }
+  if (!found) throw new LoginError("unknown_account");
+  const account = found.account;
+  // Uppslaget litas inte på i sig ([SIN-5]): loggen verifieras här och måste stämma med id:t.
+  let log = await api(host, "GET", `/id/${account}/log`);
+  let state = await verifyLog(log.events, { realms, now: now() });
+  if (state.account !== account || !handleMatches(parsed, state.username, account)) throw new LoginError("unknown_account");
+  if (state.retired || !state.instance) throw new LoginError("account_retired");
+  const home = state.instance.home.url;
+  if (home !== host) {
+    log = await api(home, "GET", `/id/${account}/log`);
+    state = await verifyLog(log.events, { realms, now: now() });
+    if (state.account !== account || state.retired || !state.instance) throw new LoginError("account_retired");
+  }
+  step("Låser upp (det kan ta några sekunder)…");
+  const unlocked = await unlock(home, account, state, password);
+  try {
+    const challenge = await statementChallenge({ login: offer.login, nonce: offer.nonce });
+    const proof = await prove(state, "account", unlocked.contents.accountSeed, challenge, location.origin);
+    step("Loggar in…");
+    return await call(`${BASE}/login`, "POST", { nonce: offer.nonce, proof: canonicalString(proof) });
+  } finally {
+    forget(unlocked);
+  }
+}
+
+/** Vart man skickas efter inloggning. nginx lägger `next=<$request_uri>` sist, oescapat. */
+function nextUrl() {
+  const q = location.search;
+  const i = q.indexOf("next=");
+  const next = i >= 0 ? q.slice(i + 5) : "";
+  const ok = next.startsWith("/dashboard/") && !next.includes("//") && !next.includes("\\") && /^[\x21-\x7e]*$/.test(next);
+  return ok ? next : "/dashboard/";
+}
+
+const form = document.getElementById("form");
+const status = document.getElementById("status");
+const handle = document.getElementById("handle");
+const button = document.getElementById("submit");
+const show = (text, error = false) => {
+  status.textContent = text;
+  status.className = error ? "error" : "";
+};
+
+try {
+  handle.value = localStorage.getItem("dash-handle") || "";
+} catch {}
+if (new URLSearchParams(location.search).has("out")) show("Du är utloggad.");
+(handle.value ? document.getElementById("password") : handle).focus();
+
+form.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const pw = document.getElementById("password");
+  button.disabled = true;
+  try {
+    const r = await signIn(handle.value.trim(), pw.value, show);
+    try {
+      localStorage.setItem("dash-handle", handle.value.trim());
+    } catch {}
+    show(`Inloggad som ${r.handle}.`);
+    location.replace(nextUrl());
+  } catch (err) {
+    console.error(err);
+    show(MESSAGES[err.code] ?? `Inloggningen misslyckades (${err.code ?? err.message}).`, true);
+    pw.value = "";
+    pw.focus();
+  } finally {
+    button.disabled = false;
+  }
+});

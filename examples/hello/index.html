@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hello dashpost</title>
+<link rel="stylesheet" href="../_shared/theme.css">
+<script src="../_shared/dash.js"></script>
+<script type="application/json" id="dash-sources">{"numbers": "data/numbers.json"}</script>
+</head>
+<body>
+<nav class="dash-bar"><a href="../">← Dashboards</a><a href="../_auth/logout">Log out</a></nav>
+<main class="dash-main">
+  <h1>Hello dashpost</h1>
+  <p>Edit <code>data/numbers.json</code> and publish again with a data key: the layout stays, the numbers change.</p>
+  <table><thead><tr><th>Month</th><th>Value</th></tr></thead><tbody data-draw="rows"></tbody></table>
+</main>
+<script>
+dash.draw("rows", (el) => {
+  const d = dash.data("numbers");
+  if (d.status !== "ok") { el.textContent = d.status === "error" ? "Could not load data." : "Loading…"; return; }
+  el.replaceChildren(...d.data.map((r) => {
+    const tr = document.createElement("tr");
+    for (const v of [r.month, r.value]) { const td = document.createElement("td"); td.textContent = v; tr.append(td); }
+    return tr;
+  }));
+});
+</script>
+</body>
+</html>

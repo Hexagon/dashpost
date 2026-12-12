@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# Publicerar dashboards från en lokal katalog som nya versioner i lagret, på samma maskin som tjänsten (via dashpost).
+set -euo pipefail
+
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+DEST="${DASHPOST_ROOT:-/var/www/dashpost/dashboard}"
+URL="${DASHPOST_SITE_URL:-}"   # t.ex. https://example.com/dashboard (för skyddskontrollen)
+SITE="${DASHPOST_SITE:-$REPO/site}"
+BIN="${DASHPOST_BIN:-$REPO/target/release/dashpost}"
+CHECK=1
+NOTE=""
+
+usage() {
+  cat <<EOF
+Användning:
+  dashpost-publish [--note TEXT] <namn> <källkatalog>   publicera en underdashboard som ny version
+  dashpost-publish --all                                alla underdashboards i $SITE/
+  dashpost-publish --shared                             bara ramverket (_shared/, index.html) och listan
+
+Miljö: DASHPOST_ROOT (lagret), DASHPOST_SITE_URL (publik adress, för skyddskontrollen), DASHPOST_SITE (källkatalog, standard site/), DASHPOST_BIN.
+Flaggor:
+  --dest DIR    publicera till DIR i stället för $DEST (för test; hoppar över skyddskontrollen)
+  --note TEXT   anteckning som syns i versionsväljaren (högst 200 tecken)
+  -h, --help    den här hjälpen
+
+Källkatalogen ska innehålla index.html och dashboard.json {id, title, description, updated} (id = namn),
+och gärna data/. Valideringen och versionshanteringen görs av dashpost (samma regler som API:t).
+Oförändrat innehåll ger ingen ny version. Ramverket (_shared/, index.html) kopieras alltid från $SITE/.
+Innan något skrivs till $DEST kontrolleras att $URL/ kräver inloggning (302 till _auth/login).
+Rollback, versioner m.m.: $BIN --help.
+Exit: 0 ok, 1 fel i källan eller skyddet saknas, 2 fel användning.
+EOF
+}
+
+die() { echo "dashpost-publish: $*" >&2; exit 1; }
+
+args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dest) DEST="${2:?--dest kräver en katalog}"; CHECK=0; shift 2 ;;
+    --note) NOTE="${2?--note kräver text}"; shift 2 ;;
+    -h|--help) usage; exit 0 ;;
+    *) args+=("$1"); shift ;;
+  esac
+done
+set -- "${args[@]+"${args[@]}"}"
+
+[ -x "$BIN" ] || die "$BIN saknas (cd $REPO && cargo build --release)"
+dp() { "$BIN" --root "$DEST" "$@"; }
+
+validate() { # <namn> <källkatalog>
+  [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || die "$1: namnet får bara ha a-z, 0-9 och -, och inte börja med -"
+  [ -d "$2" ] || die "$2: ingen katalog"
+  mkdir -p "$DEST"
+  dp publish --dry-run "$1" "$2" >/dev/null || die "$2: valideringen misslyckades"
+}
+
+guard() {
+  [ "$CHECK" = 1 ] || return 0
+  [ -n "$URL" ] || die "DASHPOST_SITE_URL saknas (behövs för att kontrollera att inloggningen skyddar sidan; --dest hoppar över)"
+  # nginx reload är asynkront: vänta upp till ca 20 s på att skyddet syns.
+  local code loc i
+  for i in $(seq 1 10); do
+    read -r code loc < <(curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' "$URL/__skyddskontroll__/")
+    [ "$code" = 302 ] && [[ "$loc" == */dashboard/_auth/login* ]] && return 0
+    sleep 2
+  done
+  die "$URL/ gav $code utan inloggning, inte 302 till inloggningen. nginx-blocket saknas? Kopierar inget (sidan skulle bli publik)."
+}
+
+framework() {
+  mkdir -p "$DEST"
+  rsync -a --chmod=D755,F644 --delete "$SITE/_shared/" "$DEST/_shared/"
+  install -m 644 "$SITE/index.html" "$DEST/index.html"
+}
+
+one() { # <namn> <källkatalog>
+  local n=(); [ -z "$NOTE" ] || n=(--note "$NOTE")
+  dp publish "${n[@]+"${n[@]}"}" "$1" "${2%/}"
+}
+
+case "${1:-}" in
+  --all)
+    [ $# -eq 1 ] || { usage; exit 2; }
+    found=0
+    for d in "$SITE"/*/; do
+      n="$(basename "$d")"
+      [[ "$n" == _* ]] && continue
+      [ -f "$d/dashboard.json" ] || continue
+      validate "$n" "$d"; found=1
+    done
+    [ "$found" = 1 ] || die "inga underdashboards i $SITE/"
+    guard; framework
+    for d in "$SITE"/*/; do
+      n="$(basename "$d")"
+      [[ "$n" == _* ]] || [ ! -f "$d/dashboard.json" ] || one "$n" "$d"
+    done
+    dp regen ;;
+  --shared)
+    [ $# -eq 1 ] || { usage; exit 2; }
+    guard; framework; dp regen ;;
+  ""|-*) usage; exit 2 ;;
+  *)
+    [ $# -eq 2 ] || { usage; exit 2; }
+    validate "$1" "$2"; guard; framework; one "$1" "$2" ;;
+esac

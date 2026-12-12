@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# Publicerar en dashboard via dashposts publicerings-API (bara bash, curl och tar).
+# Fungerar var som helst med nätåtkomst till servern, även i molnsessioner. Se README.md.
+set -euo pipefail
+
+URL="${DASHPOST_URL:-}"
+KEY_FILE="${DASHPOST_KEY_FILE:-$HOME/.config/dashpost/push.key}"
+
+usage() {
+  cat <<EOF
+Användning:
+  dashpost-push [--note TEXT] [--overlay] <namn> <katalog>   publicera katalogen som ny version
+  dashpost-push --check <namn> <katalog>                     validera på servern utan att publicera
+  dashpost-push --versions <namn>                            lista versioner (JSON)
+  dashpost-push --get <namn> [<version>|current] <katalog>   hämta en version och packa upp i en ny katalog
+  dashpost-push --rollback <namn> <version>                  gör en äldre version aktuell
+  dashpost-push --list                                       dashboards som nyckeln gäller
+  dashpost-push --whoami                                     visa nyckelns namn, scope, läge och giltighet
+
+Katalogen ska ha index.html och dashboard.json {id, title, description, updated} (id = namn), och data/.
+Dolda filer hoppas över. Symlänkar och specialfiler stoppar. Tillåtna filändelser: html htm css js mjs json
+svg png webp jpg jpeg gif ico avif csv tsv txt md woff2.
+En datanyckel (läge data) får bara skicka data/*.json|csv|tsv|txt och dashboard.json (bara "updated" används);
+resten tas från aktuell version. --overlay gör samma sak för en full nyckel (inga filer tas bort).
+
+Miljö:
+  DASHPOST_KEY       nyckeln (dpk_…), annars läses DASHPOST_KEY_FILE (standard ~/.config/dashpost/push.key)
+  DASHPOST_URL        API:ts bas, krävs (t.ex. https://example.com/dashboard/_api/v1)
+Nyckeln skickas bara i ett huvud via en fildeskriptor, aldrig på kommandoraden.
+Exit: 0 ok, 1 fel (validering, nyckel, nätet), 2 fel användning.
+EOF
+}
+
+die() { echo "dashpost-push: $*" >&2; exit 1; }
+
+key() {
+  local k="${DASHPOST_KEY:-}"
+  if [ -z "$k" ] && [ -r "$KEY_FILE" ]; then k="$(head -n1 "$KEY_FILE")"; fi
+  k="${k//[[:space:]]/}"
+  [[ "$k" =~ ^dpk_[0-9a-f]{10}_[A-Za-z0-9_-]{43}$ ]] || die "ingen giltig nyckel (sätt DASHPOST_KEY eller $KEY_FILE)"
+  printf '%s' "$k"
+}
+
+check_url() {
+  [ -n "$URL" ] || die "DASHPOST_URL saknas (t.ex. https://example.com/dashboard/_api/v1, eller --url)"
+  case "$URL" in
+    https://*) ;;
+    http://127.0.0.1:*|http://localhost:*) ;;
+    *) die "DASHPOST_URL måste vara https:// (http bara mot 127.0.0.1/localhost)" ;;
+  esac
+}
+
+TMP=""
+cleanup() { [ -z "$TMP" ] || rm -rf "$TMP"; }
+trap cleanup EXIT
+
+# call <metod> <sökväg> [curl-argument …] – skriver svaret till stdout, exit 1 vid HTTP-fel.
+call() {
+  local method="$1" path="$2"; shift 2
+  local k out code
+  k="$(key)"
+  out="$TMP/svar"
+  code="$(curl -sS -o "$out" -w '%{http_code}' -X "$method" \
+    -H @<(printf 'Authorization: Bearer %s\n' "$k") \
+    "$@" "$URL$path")" || die "nätfel mot $URL"
+  if [ "${code:0:1}" != 2 ]; then
+    cat "$out" >&2 2>/dev/null; echo >&2
+    die "HTTP $code"
+  fi
+  [ -s "$out" ] && cat "$out"
+  return 0
+}
+
+pack() { # <katalog> -> $TMP/upload.tar.gz
+  local dir="$1" bad
+  [ -d "$dir" ] || die "$dir: ingen katalog"
+  bad="$(cd "$dir" && find . -name '.*' ! -name . -prune -o ! -type f ! -type d -print | head -5)"
+  [ -z "$bad" ] || die "symlänkar/specialfiler är inte tillåtna: $(echo $bad)"
+  (cd "$dir" && find . -name '.*' ! -name . -prune -o \( -type f -o -type d \) -print0 | LC_ALL=C sort -z |
+    tar --null --no-recursion -T - --owner=0 --group=0 --numeric-owner -czf "$TMP/upload.tar.gz")
+  local size; size="$(stat -c %s "$TMP/upload.tar.gz")"
+  [ "$size" -le $((20 * 1024 * 1024)) ] || die "arkivet är $size byte, gränsen är 20 MB"
+}
+
+valid_name() { [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || { echo "dashpost-push: ogiltigt namn: $1" >&2; exit 2; }; }
+
+NOTE="" OVERLAY=0 MODE=push
+args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --note) NOTE="${2?--note kräver text}"; shift 2 ;;
+    --overlay) OVERLAY=1; shift ;;
+    --url) URL="${2?--url kräver en adress}"; shift 2 ;;
+    --check|--versions|--get|--rollback|--list|--whoami) MODE="${1#--}"; shift ;;
+    -h|--help) usage; exit 0 ;;
+    -*) echo "dashpost-push: okänd flagga $1" >&2; usage >&2; exit 2 ;;
+    *) args+=("$1"); shift ;;
+  esac
+done
+set -- "${args[@]+"${args[@]}"}"
+check_url
+TMP="$(mktemp -d)"
+
+case "$MODE" in
+  push|check)
+    [ $# -eq 2 ] || { usage >&2; exit 2; }
+    valid_name "$1"
+    pack "$2"
+    q=""; [ "$MODE" = check ] && q="dry_run=1"
+    [ "$OVERLAY" = 1 ] && q="${q:+$q&}overlay=1"
+    hdr=(-H "Content-Type: application/gzip")
+    [ -z "$NOTE" ] || hdr+=(-H "X-Dash-Note: $NOTE")
+    call POST "/d/$1/versions${q:+?$q}" "${hdr[@]}" --data-binary @"$TMP/upload.tar.gz"; echo ;;
+  versions)
+    [ $# -eq 1 ] || { usage >&2; exit 2; }
+    valid_name "$1"; call GET "/d/$1/versions"; echo ;;
+  get)
+    [ $# -eq 2 ] || [ $# -eq 3 ] || { usage >&2; exit 2; }
+    valid_name "$1"
+    ver="current"; dest="$2"; [ $# -eq 3 ] && { ver="$2"; dest="$3"; }
+    [[ "$ver" == current || "$ver" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}$ ]] || die "ogiltig version: $ver"
+    [ ! -e "$dest" ] || [ -z "$(ls -A "$dest")" ] || die "$dest finns och är inte tom"
+    call GET "/d/$1/versions/$ver/archive" > "$TMP/arkiv.tar.gz"
+    mkdir -p "$dest"
+    tar -xzf "$TMP/arkiv.tar.gz" -C "$dest" --no-same-owner --no-same-permissions
+    echo "Hämtad: $1@$ver → $dest" ;;
+  rollback)
+    [ $# -eq 2 ] || { usage >&2; exit 2; }
+    valid_name "$1"
+    [[ "$2" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}$ ]] || die "ogiltig version: $2"
+    call POST "/d/$1/current" -H "Content-Type: application/json" --data-binary "{\"version\":\"$2\"}"; echo ;;
+  list)
+    [ $# -eq 0 ] || { usage >&2; exit 2; }
+    call GET "/d"; echo ;;
+  whoami)
+    [ $# -eq 0 ] || { usage >&2; exit 2; }
+    call GET "/whoami"; echo ;;
+esac

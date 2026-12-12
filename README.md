@@ -1,0 +1,151 @@
+# dashpost
+
+Versioned dashboard publishing for humans and AI agents.
+
+dashpost serves static dashboards (HTML, JS, CSS and data files) under `/dashboard/<name>/` behind nginx, and lets
+people, scripts and AI agents publish them over a small HTTPS API with scoped keys. Every publish becomes an
+immutable version, and every dashboard gets a version picker so you can look at, or roll back to, any earlier
+version.
+
+It was built so that AI agents running in cloud sessions (for example scheduled Claude routines) can update a
+dashboard safely: by default a key may only replace the *data* of one dashboard, never its HTML or JavaScript.
+
+> Status: early (0.1). It runs in production for one site, but the configuration surface may still change.
+> Code comments, CLI messages and [docs/DESIGN.md](docs/DESIGN.md) are currently in Swedish.
+
+## Features
+
+- **Immutable versions** – `/dashboard/<name>@<YYYY-MM-DD-HHMMSS>/`; `/dashboard/<name>/` points to the current one.
+  Atomic switch (rename), dedup with hard links, pruning (20 kept by default), pinning and rollback.
+- **Version picker** – `site/_shared/dash.js` adds a dropdown to every dashboard and a banner on old versions.
+- **Publishing API** – `POST /dashboard/_api/v1/d/<name>/versions` with a tar(.gz) body; list, fetch and roll back
+  versions. A one-file client, `bin/dashpost-push`, needs only bash, curl and tar.
+- **Scoped keys** – per publisher and purpose, limited to named dashboards (`sales`, `team-*`, `*`), with an
+  expiry. Mode `data` (default) may only upload `data/*.{json,csv,tsv,txt}` and `dashboard.json`; mode `full` may
+  upload everything. Keys are stored as hashes only and can be revoked instantly.
+- **Login** – `dashpost-auth` protects `/dashboard/` with [rootcard](https://rootcard.org) login and an allowlist
+  of accounts, through nginx `auth_request`.
+- **Hardening** – loopback-only services, strict path and file-type validation (no symlinks, no traversal, no
+  hidden files), size limits and quotas, gzip-bomb protection, per-IP and per-key rate limits, CSRF-proof writes,
+  a strict CSP for dashboards, and a JSON audit log that never contains keys. See [docs/DESIGN.md](docs/DESIGN.md).
+
+## Layout
+
+```
+src/bin/dashpost.rs        store + API server (`dashpost serve`) and admin CLI (publish, rollback, keys, …)
+src/bin/dashpost-auth.rs   login service for nginx auth_request
+src/{store,keys,core}.rs   version store, API keys, login verification
+web/                       login page (rootcard JS client vendored, MIT/Apache-2.0)
+site/                      shared runtime (_shared/dash.js, theme.css) and the start page listing dashboards
+bin/dashpost-push          remote client (bash + curl + tar)
+bin/dashpost-publish       local publishing from a directory on the server
+deploy/                    systemd units and nginx snippets (examples)
+examples/hello/            a minimal dashboard
+```
+
+## A dashboard
+
+A dashboard is a directory with `index.html`, `dashboard.json` and usually `data/`:
+
+```json
+{ "id": "hello", "title": "Hello dashpost", "description": "…", "updated": "2026-12-12" }
+```
+
+`id` must equal the name (`a-z`, `0-9`, `-`). Optional fields: `source`, `tags`, `x-…`. Unknown fields are rejected.
+Allowed extensions: `html htm css js mjs json svg png webp jpg jpeg gif ico avif csv tsv txt md woff2`.
+See [examples/hello](examples/hello).
+
+## Install
+
+Requires Rust (edition 2024), nginx with TLS, and a rootcard account for login.
+
+```sh
+cargo build --release
+sudo install -D target/release/dashpost target/release/dashpost-auth -t /opt/dashpost/bin
+sudo cp -r web /opt/dashpost/web
+```
+
+1. Create a service user (e.g. `dashpost`) that owns `DASHPOST_ROOT` (default `/var/www/dashpost/dashboard`);
+   nginx only needs read access.
+2. Adapt and install `deploy/dashpost.service` and `deploy/dashpost-auth.service`. Set `DASHPOST_AUTH_ORIGINS` to
+   your site's origin (required).
+3. Put the allowed rootcard account ids, one per line, in `~/.config/dashpost-auth/allow` of the service user.
+4. Add `deploy/nginx-dashpost-zone.conf` to the `http` block and `deploy/nginx-dashpost.conf` to your site's
+   `server` block, then reload nginx.
+5. Publish the shared runtime and a first dashboard on the server:
+   ```sh
+   DASHPOST_SITE_URL=https://example.com/dashboard bin/dashpost-publish hello examples/hello
+   ```
+   `dashpost-publish` refuses to write anything unless `/dashboard/` answers with a redirect to the login page,
+   so a misconfigured nginx never makes dashboards public.
+
+## Publishing from anywhere
+
+Create a key on the server (it is printed once):
+
+```sh
+dashpost key new --name sales-routine --scope sales --mode data --days 90 --out sales.key
+dashpost key list
+dashpost key revoke <id>
+```
+
+Then, from a laptop, CI or an agent's cloud session:
+
+```sh
+export DASHPOST_URL=https://example.com/dashboard/_api/v1
+export DASHPOST_KEY=dpk_…                       # or a file: DASHPOST_KEY_FILE (default ~/.config/dashpost/push.key)
+dashpost-push --whoami
+dashpost-push --check sales ./sales              # validate only
+dashpost-push --note "Week 51" sales ./sales     # publish a new version
+dashpost-push --versions sales
+dashpost-push --get sales current ./copy
+dashpost-push --rollback sales 2026-12-12-140545
+```
+
+With a `data` key, send a directory that contains only `dashboard.json` and `data/`; everything else is taken from
+the current version. An agent can fetch the client itself with its key:
+
+```sh
+curl -fsS -H @<(printf 'Authorization: Bearer %s\n' "$DASHPOST_KEY") \
+  "$DASHPOST_URL/client/dashpost-push" -o dashpost-push && chmod +x dashpost-push
+```
+
+### Advice for AI agents
+
+- Give agents `data` keys scoped to one dashboard, with a short expiry. Never give a `full` key to an environment
+  that reads untrusted content: a prompt injection could then publish JavaScript to your site's origin.
+- Keep keys in environment variables or files, never in prompts, logs or commits.
+- Check the audit log (`~/.local/state/dashpost/audit.log`) now and then.
+
+## Configuration
+
+| Variable | Default | |
+|---|---|---|
+| `DASHPOST_ROOT` | `/var/www/dashpost/dashboard` | version store, served by nginx as `/dashboard/` |
+| `DASHPOST_LISTEN` | `127.0.0.1:7791` | API (loopback only) |
+| `DASHPOST_KEYS` | `~/.config/dashpost/keys` | key hashes |
+| `DASHPOST_AUDIT` | `~/.local/state/dashpost/audit.log` | audit log |
+| `DASHPOST_KEEP` | `20` | versions kept per dashboard |
+| `DASHPOST_MAX_UPLOAD_MB`, `_MAX_UNPACKED_MB`, `_MAX_DASHBOARD_MB`, `_MAX_TOTAL_MB`, `_MIN_FREE_MB` | 20, 50, 200, 1024, 2048 | limits and quotas |
+| `DASHPOST_AUTH_ORIGINS` | – (required) | site origin(s), comma separated |
+| `DASHPOST_AUTH_LISTEN` | `127.0.0.1:7790` | login service |
+| `DASHPOST_AUTH_HOST` | `https://rootcard.org` | rootcard host used to look up identities |
+| `DASHPOST_AUTH_REALMS` | `global` | accepted rootcard realms |
+| `DASHPOST_AUTH_DAYS` | `30` | session length |
+| `DASHPOST_AUTH_ALLOW_FILE`, `DASHPOST_AUTH_SECRET_FILE` | `~/.config/dashpost-auth/{allow,secret}` | allowlist, cookie secret (created on first start) |
+| `DASHPOST_AUTH_WEB` | `web` | login page directory |
+
+The URL prefix is currently fixed to `/dashboard/`.
+
+## Development
+
+```sh
+cargo test
+```
+
+The tests cover path traversal, symlinks and other special files, hidden files, file types, size limits, gzip
+bombs, key scopes and modes, pruning, rollback and the rootcard login flow.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The vendored rootcard client in `web/static/vendor/rootcard` is MIT or Apache-2.0.
