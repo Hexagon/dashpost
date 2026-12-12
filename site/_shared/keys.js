@@ -68,6 +68,7 @@ load();
 
 function showNew(k) {
   const host = location.origin;
+  $("header").textContent = `Bearer ${k.key}`;
   $("env").textContent = `DASHPOST_URL=${API}\nDASHPOST_KEY=${k.key}`;
   $("host").textContent = location.host;
   $("skill").textContent =

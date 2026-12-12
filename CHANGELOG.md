@@ -6,6 +6,12 @@ GitHub release notes.
 
 ## [Unreleased]
 
+### Documentation
+
+- Connecting the Claude apps: choose no login under Authentication and add the request header
+  `Authorization: Bearer <key>`. The API keys page shows the header value with a new key. OAuth login is described
+  as the alternative.
+
 ## [0.3.0] - 2026-12-12
 
 ### Added

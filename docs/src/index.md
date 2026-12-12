@@ -9,10 +9,10 @@ login, and lets **Claude** – or any script – publish them.
 
 ## From zero to a dashboard Claude keeps up to date
 
-1. **Log in** at `https://your.site/dashboard/` and click **API keys**.
+1. **Log in** at `https://your.site/dashboard/`, click **API keys** and create a key.
 2. **Connect Claude** once: in the Claude apps, add `https://your.site/dashboard/_api/v1/mcp` as a custom
-   connector and log in when asked ([details](/use/claude/)). For Claude Code cloud environments and scripts,
-   create a key on the same page instead.
+   connector with no login and the request header `Authorization: Bearer <key>` ([details](/use/claude/)). For
+   Claude Code cloud environments and scripts, put the key in environment variables instead.
 3. **Ask** Claude: *"Publish a dashboard called sales that shows last month's
    sales per region"* – or *"every Monday, update the sales dashboard with last week's numbers"*.
 

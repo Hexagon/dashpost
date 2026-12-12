@@ -8,12 +8,12 @@ allowlist; ask whoever runs it.
 
 ## Connect Claude
 
-In the Claude apps (claude.ai, Desktop, Cowork) and Claude Code, add dashpost as a connector: see
-[Connect Claude](/use/claude/). You log in when you connect; no key to copy.
+In the Claude apps (claude.ai, Desktop, Cowork) and Claude Code, add dashpost as a connector with a key in
+the request header `Authorization: Bearer <key>` (or log in with OAuth): see [Connect Claude](/use/claude/).
 
 ## Get a key
 
-For scripts, CI and Claude Code cloud environments, which need a key:
+For the connector, scripts, CI and Claude Code cloud environments:
 
 1. Open `https://your.site/dashboard/` and log in (rootcard, or GitHub/Google if the server offers them).
    If the login page says your account has no access yet, it shows your **account id**: send it to the owner.
