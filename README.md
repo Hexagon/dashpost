@@ -58,27 +58,21 @@ See [examples/hello](examples/hello).
 
 ## Install
 
-Requires Rust (edition 2024), nginx with TLS, and a rootcard account for login.
+Requires Rust (edition 2024), nginx with TLS, rsync, and a [rootcard](https://rootcard.org) account to log in with.
 
 ```sh
-cargo build --release
-sudo install -D target/release/dashpost target/release/dashpost-auth -t /opt/dashpost/bin
-sudo cp -r web /opt/dashpost/web
+cargo install dashpost          # or: cargo build --release in a clone
+dashpost setup --origin https://example.com ./dashpost-setup
 ```
 
-1. Create a service user (e.g. `dashpost`) that owns `DASHPOST_ROOT` (default `/var/www/dashpost/dashboard`);
-   nginx only needs read access.
-2. Adapt and install `deploy/dashpost.service` and `deploy/dashpost-auth.service`. Set `DASHPOST_AUTH_ORIGINS` to
-   your site's origin (required).
-3. Put the allowed rootcard account ids, one per line, in `~/.config/dashpost-auth/allow` of the service user.
-4. Add `deploy/nginx-dashpost-zone.conf` to the `http` block and `deploy/nginx-dashpost.conf` to your site's
-   `server` block, then reload nginx.
-5. Publish the shared runtime and a first dashboard on the server:
-   ```sh
-   DASHPOST_SITE_URL=https://example.com/dashboard bin/dashpost-publish hello examples/hello
-   ```
-   `dashpost-publish` refuses to write anything unless `/dashboard/` answers with a redirect to the login page,
-   so a misconfigured nginx never makes dashboards public.
+`dashpost setup` writes everything for your domain into a new directory and does not touch the system: systemd
+units, nginx snippets, the login page, the shared runtime, the scripts, the example and an `INSTALL.md` with the
+exact `sudo` commands to run (service user, store, units, nginx, allowlist, first publish, first key). Options:
+`--user` (default `dashpost`), `--root-dir` (default `/var/www/dashpost/dashboard`, must end in `/dashboard`) and
+`--prefix` (default `/opt/dashpost`).
+
+`dashpost-publish` refuses to write anything unless `/dashboard/` answers with a redirect to the login page, so a
+misconfigured nginx never makes dashboards public. The files in `deploy/` are the same templates, for manual setups.
 
 ## Publishing from anywhere
 
@@ -123,6 +117,8 @@ Advice:
 - Give agents `data` keys scoped to one dashboard, with a short expiry. Never give a `full` key to an environment
   that reads untrusted content: a prompt injection could then publish JavaScript to your site's origin.
 - Keep keys in environment variables or files, never in prompts, logs or commits.
+- A `data` key cannot change code, but only if your dashboards render data safely: use `textContent` or
+  `dash.esc()`, never raw `innerHTML` with values from `data/`.
 - Check the audit log (`~/.local/state/dashpost/audit.log`) now and then.
 
 ## Configuration

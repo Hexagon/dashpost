@@ -220,3 +220,20 @@ en läckt **full** nyckel eller en lurad agent) skulle i en inloggad användares
   - Läs granskningsloggen då och då.
   - Återkalla direkt vid misstanke.
 - Värsta fallet med en läckt datanyckel: fel siffror i en dashboard tills någon gör rollback. Ingen kod körs.
+
+## Säkerhetsgranskning 2026-12-12 (före första release)
+
+Genomgång av API:t, klienterna, `dashpost setup` och de publicerade dashboards som fanns. Beroendena (153 crates i
+Cargo.lock) kontrollerades mot OSV, och inga kända sårbarheter hittades.
+
+| # | Fynd | Allvar | Läge |
+|---|---|---|---|
+| 1 | Uppladdad HTML/JS delar origin med inloggningssidan. Kod från en **full** nyckel kan visa en falsk inloggning (även med rätt URL via `history.pushState`) och fånga rootcard-lösenordet. Ingen CSP eller kontroll i sidan kan stoppa det på samma origin. | Hög (kräver full nyckel) | Dokumenterat. Åtgärd: datanycklar som standard. Långsiktigt: innehåll på egen origin. |
+| 2 | "En datanyckel kan inte köra kod" gäller bara om dashboarden visar data säkert. CSP:n tillåter `'unsafe-inline'`, så data som läggs i `innerHTML` utan escaping kan köra skript (`<img onerror>`). | Hög (om dashboarden gör fel) | Åtgärdat i ramverket: `dash.esc()` i dash.js, regeln i README, SKILL.md och här. Exemplen använder `textContent`. |
+| 3 | Rate limit per IP bygger på `X-Real-IP` från nginx. Saknas huvudet räknas alla som samma IP, och en angripare kan då spärra alla i 15 minuter. | Låg | Mallen för nginx sätter huvudet. Tjänsten binder bara loopback, så huvudet kan inte förfalskas utifrån. |
+| 4 | `/client/<namn>` läser från `DASHPOST_CLIENTS_DIR`. Namnen valideras, symlänkar och filer över 1 MB nekas, och nyckel eller session krävs. Katalogen ska bara vara skrivbar för ägaren. | Info | Ok |
+| 5 | Klienten som hämtas från servern körs med `bash`. Den som kontrollerar servern kontrollerar därför klienten. HTTPS krävs (http bara mot loopback). | Info | Ok, by design |
+| 6 | `dashpost setup` validerar origin, användare och sökvägar (ingen injektion i unit- och nginx-filer), skriver bara till en tom katalog och rör inte systemet. | Info | Ok, med tester |
+
+Regel för dashboards: värden från `data/` visas med `textContent` eller `dash.esc()`, aldrig rått i `innerHTML`.
+Bibliotek läggs lokalt (CSP:n blockerar externa källor). SVG och JS kan bara laddas upp med full nyckel.

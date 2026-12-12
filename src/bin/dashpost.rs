@@ -478,6 +478,11 @@ Lagret:
   regen                                bygg om dashboards.json
   Alla tar --root DIR (standard /var/www/dashpost/dashboard, DASHPOST_ROOT).
 
+Installation:
+  setup --origin https://example.com [--user dashpost] [--root-dir /var/www/dashpost/dashboard]
+        [--prefix /opt/dashpost] <utkatalog>
+                                       skriv systemd-, nginx- och webbfiler plus INSTALL.md (rör inte systemet)
+
 Nycklar (~/.config/dashpost/keys, bara hashar):
   key new --name N --scope a[,b,prefix-*] [--mode data|full] [--days 1-365] [--out FIL]
                                        nyckeln skrivs EN gång till stdout (eller FIL, 600)
@@ -521,6 +526,21 @@ fn cli(mut args: Vec<String>) -> Result<(), (i32, String)> {
     match a.as_slice() {
         [] | ["-h"] | ["--help"] | ["help"] => {
             println!("{USAGE}");
+            Ok(())
+        }
+        ["setup", ..] => {
+            let mut rest: Vec<String> = args[1..].to_vec();
+            let opt = |r: &mut Vec<String>, f: &str| take_opt(r, f).map_err(|e| use_err(&e));
+            let origin = opt(&mut rest, "--origin")?.ok_or_else(|| use_err("setup kräver --origin https://…"))?;
+            let o = dashpost::setup::Opts {
+                origin,
+                user: opt(&mut rest, "--user")?.unwrap_or_else(|| "dashpost".into()),
+                root: opt(&mut rest, "--root-dir")?.unwrap_or_else(|| "/var/www/dashpost/dashboard".into()),
+                prefix: opt(&mut rest, "--prefix")?.unwrap_or_else(|| "/opt/dashpost".into()),
+            };
+            let [out] = rest.as_slice() else { return Err(use_err("setup --origin URL [--user U] [--root-dir DIR] [--prefix DIR] <utkatalog>")) };
+            let files = dashpost::setup::write(&o, Path::new(out)).map_err(e1)?;
+            println!("Skrev {} filer till {out}. Läs {out}/INSTALL.md och kör stegen där (kräver sudo).", files.len());
             Ok(())
         }
         ["serve"] => {

@@ -2,6 +2,7 @@
 
 pub mod core;
 pub mod keys;
+pub mod setup;
 pub mod store;
 
 /// Sekunder sedan 1970 (UTC).
@@ -53,5 +54,14 @@ mod tests {
         assert_eq!(super::iso(0), "1970-01-01T00:00:00Z");
         assert_eq!(super::version_id(1_765_547_040), "2025-12-12-134400");
         assert_eq!(super::date(951_782_400), "2000-02-29");
+    }
+}
+
+/// Inbyggda filer (se build.rs).
+pub mod assets {
+    include!(concat!(env!("OUT_DIR"), "/assets.rs"));
+
+    pub fn get(path: &str) -> Option<&'static [u8]> {
+        ASSETS.iter().find(|(p, _)| *p == path).map(|(_, b)| *b)
     }
 }

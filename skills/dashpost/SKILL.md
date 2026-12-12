@@ -44,7 +44,11 @@ curl -fsS -H @<(printf 'Authorization: Bearer %s\n' "$DASHPOST_KEY") \
 - Only regular files; no symlinks or hidden files. Extensions: `html htm css js mjs json svg png webp jpg jpeg gif
   ico avif csv tsv txt md woff2`. All JSON must parse.
 - Pages run under a strict CSP: no external scripts, styles, fonts or fetches. Bundle libraries as local files.
-- Shared runtime: `../_shared/theme.css` and `../_shared/dash.js` (`dash.source`, `dash.data`, `dash.draw`).
+- Shared runtime: `../_shared/theme.css` and `../_shared/dash.js` (`dash.source`, `dash.data`, `dash.draw`,
+  `dash.esc`).
+- When you write a dashboard (full key), never put data into HTML unescaped: use `textContent`, or `dash.esc()`
+  inside `innerHTML` templates. The CSP allows inline scripts, so unescaped data would let anyone with a data key
+  run code in viewers' browsers.
 - Unchanged content gives `"unchanged": true` and no new version.
 
 Errors come back as `{"error": "<code>", "message": "…"}`. `invalid` means fix the files, `out_of_scope` means the

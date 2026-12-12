@@ -6,6 +6,8 @@
 //   dash.draw(name, fn | {mount, update})   ritar alla element med data-draw="name"
 //   dash.params() / dash.setParams(obj)     URL-parametrar (?region=...), ritar om
 //   dash.version -> {name, id, current, old} när versionslistan är läst (annars null)
+//   dash.esc(text) -> text säker att lägga i HTML. Data från data/ ska ALLTID visas med textContent eller esc:
+//                     en datanyckel får bara ändra data, och CSP:n tillåter inline-skript.
 // Versionsväljare: läser ../_versions/<namn>.json och lägger en <select> i .dash-bar (eller i ett element med
 // data-dash-versions). Äldre versioner visas på /dashboard/<namn>@<version>/ med en banderoll. Stäng av med
 // <meta name="dash-versions" content="off">.
@@ -43,6 +45,9 @@
   const schedule = () => { if (!scheduled) { scheduled = true; queueMicrotask(render); } };
 
   const dash = {
+    esc(s) {
+      return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+    },
     source(id, url) {
       state[id] = { status: "loading", data: null };
       fetch(url, { credentials: "same-origin", cache: "no-cache" })
