@@ -15,7 +15,7 @@ pub const LOGIN_NAME: &str = "dashpost";
 type HmacSha256 = Hmac<Sha256>;
 
 fn mac(secret: &[u8], payload: &str) -> HmacSha256 {
-    let mut m = HmacSha256::new_from_slice(secret).expect("hmac tar nycklar av alla längder");
+    let mut m = HmacSha256::new_from_slice(secret).expect("hmac accepts keys of any length");
     m.update(payload.as_bytes());
     m
 }
@@ -84,9 +84,9 @@ pub fn parse_claim(proof: &str) -> Result<Claim, LoginError> {
 /// Verifierar en logg som hämtats för `account`. Kräver att den hör till kontot och har en aktuell instans.
 pub fn check_log(events: &[Value], account: &str, realms: &[String], now: i64) -> Result<LogState, LoginError> {
     let st = verify_log(events, &VerifyOptions::new(realms.iter().cloned()).at(now))
-        .map_err(|e| LoginError::Upstream(format!("loggen verifierar inte: {}", e.code())))?;
+        .map_err(|e| LoginError::Upstream(format!("the log does not verify: {}", e.code())))?;
     if st.account != account {
-        return Err(LoginError::Upstream("loggen hör till ett annat konto".into()));
+        return Err(LoginError::Upstream("the log belongs to another account".into()));
     }
     if st.retired || st.instance.is_none() {
         return Err(LoginError::Invalid);
@@ -203,7 +203,7 @@ mod tests {
         let s = b"hemligt";
         let t = make_token(s, "ABC", 100);
         assert_eq!(check_token(s, &t, 99).as_deref(), Some("ABC"));
-        assert_eq!(check_token(s, &t, 100), None, "utgången");
+        assert_eq!(check_token(s, &t, 100), None, "expired");
         assert_eq!(check_token(b"annat", &t, 1), None, "fel nyckel");
         assert_eq!(check_token(s, &t.replace("ABC", "ABD"), 1), None, "ändrat konto");
         assert_eq!(check_token(s, &t.replace(".100.", ".999."), 1), None, "förlängd");

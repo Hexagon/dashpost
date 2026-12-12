@@ -33,16 +33,16 @@ class LoginError extends Error {
 }
 
 const MESSAGES = {
-  bad_handle: "Skriv hela id:t, t.ex. Namn#TAGG.",
-  unknown_account: "Hittade inget rootcard med det id:t.",
-  wrong_password: "Fel lösenord.",
-  account_retired: "Det här rootcardet är avslutat.",
-  realm_not_accepted: "Rootcardet hör till en realm som inte tas emot här.",
-  not_allowed: "Det här rootcardet har inte tillgång till dashboarden.",
-  unreachable: "Kunde inte nå servern. Försök igen.",
-  rate_limited: "För många försök. Vänta en stund.",
-  upstream: "Kunde inte hämta rootcardet från hemmet. Försök igen.",
-  bad_nonce: "Inloggningen tog för lång tid. Försök igen.",
+  bad_handle: "Enter the whole id, like Name#TAG.",
+  unknown_account: "No rootcard with that id.",
+  wrong_password: "Wrong password.",
+  account_retired: "This rootcard has been retired.",
+  realm_not_accepted: "This rootcard belongs to a realm that is not accepted here.",
+  not_allowed: "This account does not have access yet.",
+  unreachable: "Could not reach the server. Try again.",
+  rate_limited: "Too many attempts. Wait a little.",
+  upstream: "Could not fetch the rootcard from its home. Try again.",
+  bad_nonce: "The login took too long. Try again.",
 };
 
 async function call(url, method = "GET", body) {
@@ -64,7 +64,7 @@ async function call(url, method = "GET", body) {
   } catch {
     data = null;
   }
-  if (!res.ok) throw new LoginError(data?.error ?? data?.code ?? `http_${res.status}`, res.status);
+  if (!res.ok) throw Object.assign(new LoginError(data?.error ?? data?.code ?? `http_${res.status}`, res.status), { data });
   return data;
 }
 
@@ -105,7 +105,7 @@ async function signIn(typed, password, step) {
   } catch {
     throw new LoginError("bad_handle");
   }
-  step("Hämtar rootcardet…");
+  step("Fetching the rootcard…");
   const offer = await call(`${BASE}/challenge`, "POST");
   const host = offer.host;
   const desc = await api(host, "GET", "/host");
@@ -133,12 +133,12 @@ async function signIn(typed, password, step) {
     state = await verifyLog(log.events, { realms, now: now() });
     if (state.account !== account || state.retired || !state.instance) throw new LoginError("account_retired");
   }
-  step("Låser upp (det kan ta några sekunder)…");
+  step("Unlocking (this can take a few seconds)…");
   const unlocked = await unlock(home, account, state, password);
   try {
     const challenge = await statementChallenge({ login: offer.login, nonce: offer.nonce });
     const proof = await prove(state, "account", unlocked.contents.accountSeed, challenge, location.origin);
-    step("Loggar in…");
+    step("Logging in…");
     return await call(`${BASE}/login`, "POST", { nonce: offer.nonce, proof: canonicalString(proof) });
   } finally {
     forget(unlocked);
@@ -157,10 +157,10 @@ function nextUrl() {
 // Inloggningssätt som servern har slagit på (github, google, rootcard).
 const ways = (document.querySelector('meta[name="dash-login"]')?.content ?? "rootcard").split(",").filter(Boolean);
 const OAUTH_ERRORS = {
-  not_allowed: "Kontot har inte behörighet. Be den som sköter sajten lägga till det.",
-  cancelled: "Inloggningen avbröts.",
-  state: "Inloggningen gick ut eller startades i en annan flik. Försök igen.",
-  upstream: "Kunde inte prata med inloggningstjänsten. Försök igen om en stund.",
+  not_allowed: "This account does not have access yet.",
+  cancelled: "The login was cancelled.",
+  state: "The login expired or was started in another tab. Try again.",
+  upstream: "Could not talk to the login service. Try again in a moment.",
 };
 const oauth = ["github", "google"].filter((w) => ways.includes(w));
 for (const w of oauth) {
@@ -171,9 +171,14 @@ for (const w of oauth) {
 document.getElementById("providers").hidden = oauth.length === 0;
 document.getElementById("rootcard").hidden = !ways.includes("rootcard");
 document.getElementById("or").hidden = !(oauth.length && ways.includes("rootcard"));
-const oauthError = new URLSearchParams(location.search).get("error");
+/** The text shown when an account is not on the allowlist: the id to send to the site's owner. */
+const accountHint = (account) =>
+  account ? ` Send this account id to whoever runs this site so they can add it: ${account}` : "";
+const params = new URLSearchParams(location.search);
+const oauthError = params.get("error");
 if (oauthError) {
-  document.getElementById("provider-status").textContent = OAUTH_ERRORS[oauthError] ?? `Inloggningen misslyckades (${oauthError}).`;
+  document.getElementById("provider-status").textContent =
+    (OAUTH_ERRORS[oauthError] ?? `The login failed (${oauthError}).`) + (oauthError === "not_allowed" ? accountHint(params.get("account")) : "");
 }
 
 const form = document.getElementById("form");
@@ -188,7 +193,7 @@ const show = (text, error = false) => {
 try {
   handle.value = localStorage.getItem("dash-handle") || "";
 } catch {}
-if (new URLSearchParams(location.search).has("out")) show("Du är utloggad.");
+if (new URLSearchParams(location.search).has("out")) show("You are logged out.");
 if (ways.includes("rootcard")) (handle.value ? document.getElementById("password") : handle).focus();
 
 form.addEventListener("submit", async (e) => {
@@ -200,11 +205,12 @@ form.addEventListener("submit", async (e) => {
     try {
       localStorage.setItem("dash-handle", handle.value.trim());
     } catch {}
-    show(`Inloggad som ${r.handle}.`);
+    show(`Logged in as ${r.handle}.`);
     location.replace(nextUrl());
   } catch (err) {
     console.error(err);
-    show(MESSAGES[err.code] ?? `Inloggningen misslyckades (${err.code ?? err.message}).`, true);
+    show((MESSAGES[err.code] ?? `The login failed (${err.code ?? err.message}).`) +
+      (err.code === "not_allowed" ? accountHint(err.data?.account) : ""), true);
     pw.value = "";
     pw.focus();
   } finally {

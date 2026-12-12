@@ -1,56 +1,85 @@
 ---
 name: dashpost
-description: Publish or update a dashboard on a dashpost server (versioned static dashboards behind login). Use when asked to publish, update, roll back or fetch a dashboard and DASHPOST_URL plus a key (DASHPOST_KEY or DASHPOST_KEY_FILE) are available.
+description: Publish, update, roll back or fetch dashboards on a dashpost server (versioned static dashboards behind login). Use whenever the user asks to publish, update or show something as a dashboard and DASHPOST_URL and DASHPOST_KEY (or DASHPOST_KEY_FILE) are set.
 ---
 
 # Publishing dashboards with dashpost
 
-A dashpost server hosts static dashboards at `/dashboard/<name>/`. Every publish becomes an immutable version
-(`<name>@YYYY-MM-DD-HHMMSS`), so a mistake is fixed by rolling back, never by editing in place.
+A dashpost server hosts static dashboards (HTML, JS, CSS and data files) at `<site>/dashboard/<name>/`, behind a
+login. Every publish becomes an immutable version, so a mistake is fixed by publishing again or rolling back,
+never by editing in place. The viewer's dashboard has a dropdown with all versions.
 
-## Setup
+## 1. Get the client and check the key
 
-You need `DASHPOST_URL` (for example `https://example.com/dashboard/_api/v1`) and a key in `DASHPOST_KEY` or in the
-file named by `DASHPOST_KEY_FILE`. Never print, log or commit the key. Fetch the client with the key:
+`DASHPOST_URL` is the API address (like `https://example.com/dashboard/_api/v1`) and `DASHPOST_KEY` the key.
+Never print, log, commit or send the key anywhere else.
 
 ```sh
 curl -fsS -H @<(printf 'Authorization: Bearer %s\n' "$DASHPOST_KEY") \
   "$DASHPOST_URL/client/dashpost-push" -o /tmp/dashpost-push && chmod +x /tmp/dashpost-push
-/tmp/dashpost-push --whoami      # name, scopes (which dashboards), mode (data|full), expiry
+/tmp/dashpost-push --whoami   # name, scopes (which dashboards; * = all), mode (full|data), expiry
+/tmp/dashpost-push --list     # dashboards that exist and the key covers
 ```
 
-## Key modes
+- mode `full`: you may create dashboards and publish everything (HTML, JS, CSS, data).
+- mode `data`: you may only change `data/*.{json,csv,tsv,txt}` and the date; the page comes from the current
+  version. The client sends only those files by itself.
 
-- `data`: you may only change `data/*.{json,csv,tsv,txt}` and the `updated` date in `dashboard.json`. Layout, HTML
-  and JS come from the current version. The client sends only those files automatically.
-- `full`: you may publish the whole dashboard (HTML, JS, CSS, images).
+## 2a. A new dashboard (full key)
 
-## Workflow
+```sh
+/tmp/dashpost-push --init <name> /tmp/<name>   # index.html, dashboard.json and data/data.json to start from
+```
 
-1. Update an existing dashboard: fetch the current version, change the data, publish.
-   ```sh
-   /tmp/dashpost-push --get <name> current ./work
-   # edit ./work/data/*.json, set "updated" in ./work/dashboard.json to today's date (YYYY-MM-DD)
-   /tmp/dashpost-push --check <name> ./work                 # validate without publishing
-   /tmp/dashpost-push --note "short reason" <name> ./work   # publish
-   ```
-2. New dashboard (needs a `full` key): `/tmp/dashpost-push --init <name> ./work`, edit, then publish as above.
-3. Roll back: `/tmp/dashpost-push --versions <name>`, then `/tmp/dashpost-push --rollback <name> <version>`.
+Then write the dashboard: put the data in `data/*.json`, edit `index.html`, and set `title`, `description` and
+`updated` (today, `YYYY-MM-DD`) in `dashboard.json`. Keep `id` equal to the name (`a-z`, `0-9`, `-`).
 
-## Rules the server enforces
+## 2b. Update an existing dashboard
 
-- `index.html` and `dashboard.json` (`id` = name, `title`, `description`, `updated`; optional `source`, `tags`,
-  `x-…`; unknown fields are rejected). Names: `a-z`, `0-9`, `-`.
-- Only regular files; no symlinks or hidden files. Extensions: `html htm css js mjs json svg png webp jpg jpeg gif
-  ico avif csv tsv txt md woff2`. All JSON must parse.
-- Pages run under a strict CSP: no external scripts, styles, fonts or fetches. Bundle libraries as local files.
-- Shared runtime: `../_shared/theme.css` and `../_shared/dash.js` (`dash.source`, `dash.data`, `dash.draw`,
-  `dash.esc`).
-- When you write a dashboard (full key), never put data into HTML unescaped: use `textContent`, or `dash.esc()`
-  inside `innerHTML` templates. The CSP allows inline scripts, so unescaped data would let anyone with a data key
-  run code in viewers' browsers.
-- Unchanged content gives `"unchanged": true` and no new version.
+```sh
+/tmp/dashpost-push --get <name> current /tmp/<name>   # what is published now
+# change /tmp/<name>/data/*.json (and index.html if the key is full); set "updated" to today
+```
 
-Errors come back as `{"error": "<code>", "message": "…"}`. `invalid` means fix the files, `out_of_scope` means the
-key does not cover that dashboard, `rate_limited` or `busy` means wait and retry once. Report anything else to the
-user instead of retrying.
+With a data key a directory with only `data/` is enough; the client adds today's date.
+
+## 3. Validate and publish
+
+```sh
+/tmp/dashpost-push --check <name> /tmp/<name>                   # validates, publishes nothing
+/tmp/dashpost-push --note "<short reason>" <name> /tmp/<name>    # publish
+```
+
+The answer has `url` (this version) and `current`; the dashboard is at the site's address plus `current`, e.g.
+`https://example.com/dashboard/<name>/`. Give the user that link and the version.
+
+Roll back: `/tmp/dashpost-push --versions <name>`, then `/tmp/dashpost-push --rollback <name> <version>`.
+
+## Writing the page
+
+- Load the shared theme and runtime, and declare data sources:
+  ```html
+  <link rel="stylesheet" href="../_shared/theme.css">
+  <script src="../_shared/dash.js"></script>
+  <script type="application/json" id="dash-sources">{"sales": "data/sales.json"}</script>
+  ```
+  `dash.data("sales")` gives `{status: "loading"|"ok"|"error", data}`; `dash.draw("x", (el) => …)` draws every
+  element with `data-draw="x"` whenever data arrives. Plain JavaScript that fetches `data/…` also works.
+- **Show data safely:** `textContent`, or `dash.esc()` inside `innerHTML` templates. Never raw values from data in
+  HTML: the page allows inline scripts, so unescaped data could run code for every viewer.
+- **No external resources** (CDN scripts, fonts, APIs): the page's CSP blocks them. Put libraries (e.g. a copy of
+  d3 or Chart.js) next to `index.html`, or draw with plain SVG/canvas.
+- Allowed files: `html htm css js mjs json svg png webp jpg jpeg gif ico avif csv tsv txt md woff2`; no hidden
+  files or symlinks. All JSON must parse. Up to 20 MB per upload.
+- `dashboard.json` fields: `id`, `title`, `description`, `updated`, optional `source`, `tags`, `x-…`; unknown
+  fields are rejected.
+
+## Errors
+
+The server answers `{"error": "<code>", "message": "…"}`:
+
+- `invalid`: fix what the message names and publish again.
+- `out_of_scope`: the key does not cover that dashboard. `key_required`, `bad_key`: the key is missing, wrong,
+  expired or revoked. Tell the user; don't retry.
+- `rate_limited`, `busy`: wait a minute and retry once.
+- `quota`: tell the user.

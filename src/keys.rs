@@ -36,6 +36,9 @@ pub struct Key {
     pub expires: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revoked: Option<String>,
+    /// Kontot som skapade nyckeln på webben (None för nycklar från kommandoraden).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -109,13 +112,13 @@ pub fn new_key(
     random: &mut dyn FnMut(&mut [u8]),
 ) -> Result<(Key, String), String> {
     if !valid_key_name(name) {
-        return Err("namnet får bara ha a-z, 0-9 och - (högst 40 tecken)".into());
+        return Err("the name may only contain a-z, 0-9 and - (at most 40 characters)".into());
     }
     if scopes.is_empty() || !scopes.iter().all(|s| valid_scope(s)) {
-        return Err("scope: dashboard-namn, prefix-* eller *".into());
+        return Err("scope: dashboard names, prefix-* or *".into());
     }
     if !(1..=365).contains(&days) {
-        return Err("giltighetstiden ska vara 1–365 dagar".into());
+        return Err("the lifetime must be 1–365 days".into());
     }
     let mut idb = [0u8; 5];
     let mut sb = [0u8; 32];
@@ -134,6 +137,7 @@ pub fn new_key(
         created: crate::iso(now),
         expires: now + days * 86_400,
         revoked: None,
+        owner: None,
     };
     Ok((key, token))
 }
@@ -175,7 +179,7 @@ pub fn load(path: &Path) -> Result<Vec<Key>, String> {
 pub fn save(path: &Path, keys: &[Key]) -> Result<(), String> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
-    let dir = path.parent().ok_or("nyckelfilen saknar katalog")?;
+    let dir = path.parent().ok_or("the key file has no directory")?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let tmp = dir.join(".keys.tmp");
     let _ = std::fs::remove_file(&tmp);

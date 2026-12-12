@@ -89,13 +89,13 @@
         dash.version = { name, id, current: ix.current, old };
         const when = (v) => {
           const d = new Date(v.published);
-          return isNaN(d) ? v.id : d.toLocaleString("sv-SE", { dateStyle: "short", timeStyle: "short" });
+          return isNaN(d) ? v.id : d.toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" });
         };
         const sel = document.createElement("select");
         sel.className = "dash-select dash-versions";
         sel.setAttribute("aria-label", "Version");
         for (const v of ix.versions) {
-          const label = `${when(v)}${v.id === ix.current ? " (aktuell)" : ""}${v.note ? " – " + v.note : ""}`;
+          const label = `${when(v)}${v.id === ix.current ? " (current)" : ""}${v.note ? " – " + v.note : ""}`;
           const o = new Option(label, v.id);
           o.title = `Data ${v.updated || "?"}, publicerad av ${v.by || "?"}`;
           sel.append(o);
@@ -115,10 +115,10 @@
           const b = document.createElement("div");
           b.className = "dash-old";
           const v = ix.versions.find((x) => x.id === id);
-          b.append(`Du ser en äldre version (${v ? when(v) : id}). `);
+          b.append(`You are looking at an older version (${v ? when(v) : id}). `);
           const a = document.createElement("a");
           a.href = `${base}/${name}/${location.search}`;
-          a.textContent = "Visa aktuell";
+          a.textContent = "Show the current one";
           b.append(a);
           (bar ? bar.after(b) : document.body.prepend(b));
         }

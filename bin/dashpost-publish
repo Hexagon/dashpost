@@ -4,7 +4,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 DEST="${DASHPOST_ROOT:-/var/www/dashpost/dashboard}"
-URL="${DASHPOST_SITE_URL:-}"   # t.ex. https://example.com/dashboard (för skyddskontrollen)
+URL="${DASHPOST_SITE_URL:-}"   # e.g. https://example.com/dashboard (for the protection check)
 SITE="${DASHPOST_SITE:-$REPO/site}"
 BIN="${DASHPOST_BIN:-$REPO/target/release/dashpost}"
 CHECK=1
@@ -12,23 +12,22 @@ NOTE=""
 
 usage() {
   cat <<EOF
-Användning:
-  dashpost-publish [--note TEXT] <namn> <källkatalog>   publicera en underdashboard som ny version
-  dashpost-publish --all                                alla underdashboards i $SITE/
-  dashpost-publish --shared                             bara ramverket (_shared/, index.html) och listan
+Usage:
+  dashpost-publish [--note TEXT] <name> <source-dir>   publish a dashboard as a new version
+  dashpost-publish --all                               every dashboard in $SITE/
+  dashpost-publish --shared                            only the shared runtime (_shared/, index.html) and the list
+Environment: DASHPOST_ROOT (the store), DASHPOST_SITE_URL (public address, for the protection check),
+  DASHPOST_SITE (source directory, default site/), DASHPOST_BIN.
+Options:
+  --dest DIR    publish to DIR instead of $DEST (for tests; skips the protection check)
+  --note TEXT   a note shown in the version dropdown (at most 200 characters)
+  -h, --help    this help
 
-Miljö: DASHPOST_ROOT (lagret), DASHPOST_SITE_URL (publik adress, för skyddskontrollen), DASHPOST_SITE (källkatalog, standard site/), DASHPOST_BIN.
-Flaggor:
-  --dest DIR    publicera till DIR i stället för $DEST (för test; hoppar över skyddskontrollen)
-  --note TEXT   anteckning som syns i versionsväljaren (högst 200 tecken)
-  -h, --help    den här hjälpen
-
-Källkatalogen ska innehålla index.html och dashboard.json {id, title, description, updated} (id = namn),
-och gärna data/. Valideringen och versionshanteringen görs av dashpost (samma regler som API:t).
-Oförändrat innehåll ger ingen ny version. Ramverket (_shared/, index.html) kopieras alltid från $SITE/.
-Innan något skrivs till $DEST kontrolleras att $URL/ kräver inloggning (302 till _auth/login).
-Rollback, versioner m.m.: $BIN --help.
-Exit: 0 ok, 1 fel i källan eller skyddet saknas, 2 fel användning.
+The source directory has index.html and dashboard.json {id, title, description, updated} (id = name), and
+usually data/. Validation and versioning are done by dashpost (the same rules as the API). Unchanged content gives
+no new version. The shared runtime (_shared/, index.html) is always copied from $SITE/.
+Before anything is written to $DEST, $URL/ must require login (302 to _auth/login).
+Exit: 0 ok, 1 error in the source or no protection, 2 wrong usage.
 EOF
 }
 
@@ -37,27 +36,27 @@ die() { echo "dashpost-publish: $*" >&2; exit 1; }
 args=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    --dest) DEST="${2:?--dest kräver en katalog}"; CHECK=0; shift 2 ;;
-    --note) NOTE="${2?--note kräver text}"; shift 2 ;;
+    --dest) DEST="${2:?--dest needs a directory}"; CHECK=0; shift 2 ;;
+    --note) NOTE="${2?--note needs text}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) args+=("$1"); shift ;;
   esac
 done
 set -- "${args[@]+"${args[@]}"}"
 
-[ -x "$BIN" ] || die "$BIN saknas (cd $REPO && cargo build --release)"
+[ -x "$BIN" ] || die "$BIN is missing (cd $REPO && cargo build --release)"
 dp() { "$BIN" --root "$DEST" "$@"; }
 
 validate() { # <namn> <källkatalog>
-  [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || die "$1: namnet får bara ha a-z, 0-9 och -, och inte börja med -"
-  [ -d "$2" ] || die "$2: ingen katalog"
+  [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || die "$1: the name may only contain a-z, 0-9 and -, and not start with -"
+  [ -d "$2" ] || die "$2: not a directory"
   mkdir -p "$DEST"
-  dp publish --dry-run "$1" "$2" >/dev/null || die "$2: valideringen misslyckades"
+  dp publish --dry-run "$1" "$2" >/dev/null || die "$2: validation failed"
 }
 
 guard() {
   [ "$CHECK" = 1 ] || return 0
-  [ -n "$URL" ] || die "DASHPOST_SITE_URL saknas (behövs för att kontrollera att inloggningen skyddar sidan; --dest hoppar över)"
+  [ -n "$URL" ] || die "DASHPOST_SITE_URL is missing (needed to check that the login protects the pages; --dest skips the check)"
   # nginx reload är asynkront: vänta upp till ca 20 s på att skyddet syns.
   local code loc i
   for i in $(seq 1 10); do
@@ -65,7 +64,7 @@ guard() {
     [ "$code" = 302 ] && [[ "$loc" == */dashboard/_auth/login* ]] && return 0
     sleep 2
   done
-  die "$URL/ gav $code utan inloggning, inte 302 till inloggningen. nginx-blocket saknas? Kopierar inget (sidan skulle bli publik)."
+  die "$URL/ gave $code without login, not a 302 to the login page. Is the nginx block missing? Copying nothing (the pages would be public)."
 }
 
 framework() {
@@ -89,7 +88,7 @@ case "${1:-}" in
       [ -f "$d/dashboard.json" ] || continue
       validate "$n" "$d"; found=1
     done
-    [ "$found" = 1 ] || die "inga underdashboards i $SITE/"
+    [ "$found" = 1 ] || die "no dashboards in $SITE/"
     guard; framework
     for d in "$SITE"/*/; do
       n="$(basename "$d")"

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>API keys – dashpost</title>
+<link rel="stylesheet" href="theme.css">
+<link rel="stylesheet" href="keys.css">
+<script type="module" src="keys.js"></script>
+</head>
+<body>
+<nav class="dash-bar"><a href="../">← Dashboards</a><a href="../_auth/logout">Log out</a></nav>
+<main class="dash-main keys">
+  <h1>API keys</h1>
+  <p class="muted">A key lets Claude (or any script) publish dashboards here. Create one, connect Claude once, and then
+  ask any session or scheduled task to publish.</p>
+
+  <section id="off" hidden><p>Creating keys on the web is turned off on this server. Ask its owner for a key.</p></section>
+
+  <section id="create" hidden>
+    <h2>Create a key</h2>
+    <form id="form">
+      <label>Name <input id="name" value="claude" pattern="[a-z0-9][a-z0-9-]{0,39}" required>
+        <small>who or what uses it: a-z, 0-9, -</small></label>
+      <fieldset>
+        <legend>What it may do</legend>
+        <label><input type="radio" name="mode" value="full" checked> Create and change dashboards
+          <small>HTML, JavaScript and data</small></label>
+        <label><input type="radio" name="mode" value="data"> Only update data
+          <small>safer for routines that read untrusted text; the page itself stays as it is</small></label>
+      </fieldset>
+      <label>Dashboards <input id="scopes" value="*" required>
+        <small><code>*</code> = all; or names like <code>sales, team-*</code></small></label>
+      <label>Valid for <select id="days"><option value="30">30 days</option><option value="90" selected>90 days</option>
+        <option value="365">1 year</option></select></label>
+      <button type="submit">Create key</button>
+      <p id="status" role="status" aria-live="polite"></p>
+    </form>
+  </section>
+
+  <section id="new" hidden>
+    <h2>Your new key</h2>
+    <p class="warn">Copy it now: it is shown only once. Anyone with it can publish here.</p>
+    <h3>1. Give Claude the key</h3>
+    <p>In Claude Code on the web: the environment's settings → <b>Environment variables</b>. On your own machine: your
+    shell profile, or <code>.claude/settings.json</code> under <code>"env"</code>.</p>
+    <div class="copy"><pre id="env"></pre><button data-copy="env">Copy</button></div>
+    <h3>2. Install the dashpost skill</h3>
+    <p>In the environment's <b>Setup script</b> (so every session has it), or once in a terminal on your machine:</p>
+    <div class="copy"><pre id="skill"></pre><button data-copy="skill">Copy</button></div>
+    <h3>3. Ask Claude</h3>
+    <p>In any session or scheduled task, for example:</p>
+    <div class="copy"><pre id="ask"></pre><button data-copy="ask">Copy</button></div>
+  </section>
+
+  <section id="mine" hidden>
+    <h2>Your keys</h2>
+    <p class="muted" id="who"></p>
+    <table><thead><tr><th>Name</th><th>Id</th><th>May</th><th>Dashboards</th><th>Until</th><th></th></tr></thead>
+      <tbody id="list"></tbody></table>
+  </section>
+</main>
+</body>
+</html>

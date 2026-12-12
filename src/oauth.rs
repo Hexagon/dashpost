@@ -103,17 +103,17 @@ fn printable(s: &str) -> String {
 pub fn identity(p: Provider, user: &serde_json::Value) -> Result<Identity, String> {
     match p {
         Provider::GitHub => {
-            let id = user.get("id").and_then(|v| v.as_u64()).ok_or("GitHub: inget numeriskt id")?;
+            let id = user.get("id").and_then(|v| v.as_u64()).ok_or("GitHub: no numeric id")?;
             let login = user.get("login").and_then(|v| v.as_str()).unwrap_or("");
             Ok(Identity { account: format!("github:{id}"), display: format!("@{}", printable(login)) })
         }
         Provider::Google => {
-            let sub = user.get("sub").and_then(|v| v.as_str()).ok_or("Google: inget sub")?;
+            let sub = user.get("sub").and_then(|v| v.as_str()).ok_or("Google: no sub")?;
             if sub.is_empty() || sub.len() > 255 || !sub.bytes().all(|b| b.is_ascii_alphanumeric()) {
-                return Err("Google: ogiltigt sub".into());
+                return Err("Google: invalid sub".into());
             }
             let verified = user.get("email_verified").and_then(|v| v.as_bool()).unwrap_or(false);
-            let email = user.get("email").and_then(|v| v.as_str()).filter(|_| verified).unwrap_or("(ej verifierad e-post)");
+            let email = user.get("email").and_then(|v| v.as_str()).filter(|_| verified).unwrap_or("(unverified e-mail)");
             Ok(Identity { account: format!("google:{sub}"), display: printable(email) })
         }
     }
@@ -124,9 +124,9 @@ pub fn access_token(resp: &serde_json::Value) -> Result<String, String> {
     if let Some(e) = resp.get("error").and_then(|v| v.as_str()) {
         return Err(format!("token: {}", printable(e)));
     }
-    let t = resp.get("access_token").and_then(|v| v.as_str()).ok_or("token: inget access_token")?;
+    let t = resp.get("access_token").and_then(|v| v.as_str()).ok_or("token: no access_token")?;
     if t.is_empty() || t.len() > 4096 || !t.bytes().all(|b| b.is_ascii_graphic()) {
-        return Err("token: ogiltigt access_token".into());
+        return Err("token: invalid access_token".into());
     }
     Ok(t.to_string())
 }

@@ -8,28 +8,31 @@ KEY_FILE="${DASHPOST_KEY_FILE:-$HOME/.config/dashpost/push.key}"
 
 usage() {
   cat <<EOF
-Användning:
-  dashpost-push --init <namn> <katalog>                     skapa en ny dashboard från mallen (offline)
-  dashpost-push [--note TEXT] [--overlay] <namn> <katalog>   publicera katalogen som ny version
-  dashpost-push --check <namn> <katalog>                     validera på servern utan att publicera
-  dashpost-push --versions <namn>                            lista versioner (JSON)
-  dashpost-push --get <namn> [<version>|current] <katalog>   hämta en version och packa upp i en ny katalog
-  dashpost-push --rollback <namn> <version>                  gör en äldre version aktuell
-  dashpost-push --list                                       dashboards som nyckeln gäller
-  dashpost-push --whoami                                     visa nyckelns namn, scope, läge och giltighet
+Usage:
+  dashpost-push --init <name> <dir>                       create a new dashboard from the template (offline)
+  dashpost-push [--note TEXT] [--overlay] <name> <dir>    publish the directory as a new version
+  dashpost-push --check <name> <dir>                      validate on the server without publishing
+  dashpost-push --get <name> [<version>|current] <dir>    download a version into a new directory
+  dashpost-push --versions <name>                         list versions (JSON)
+  dashpost-push --rollback <name> <version>               make an older version current
+  dashpost-push --list                                    dashboards the key covers
+  dashpost-push --whoami                                  the key's name, scopes, mode and expiry
 
-Katalogen ska ha index.html och dashboard.json {id, title, description, updated} (id = namn), och data/.
-Dolda filer hoppas över. Symlänkar och specialfiler stoppar. Tillåtna filändelser: html htm css js mjs json
+A dashboard directory has index.html, dashboard.json {id, title, description, updated} (id = name) and usually
+data/. Hidden files are skipped; symlinks and special files stop the upload. File types: html htm css js mjs json
 svg png webp jpg jpeg gif ico avif csv tsv txt md woff2.
-En datanyckel (läge data) får bara skicka data/*.json|csv|tsv|txt och dashboard.json (bara "updated" används);
-resten tas från aktuell version. Klienten frågar servern om nyckelns läge och skickar då bara de filerna, så samma
-katalog kan publiceras med båda sorters nycklar. --overlay gör samma sak för en full nyckel (inga filer tas bort).
 
-Miljö:
-  DASHPOST_KEY       nyckeln (dpk_…), annars läses DASHPOST_KEY_FILE (standard ~/.config/dashpost/push.key)
-  DASHPOST_URL        API:ts bas, krävs (t.ex. https://example.com/dashboard/_api/v1)
-Nyckeln skickas bara i ett huvud via en fildeskriptor, aldrig på kommandoraden.
-Exit: 0 ok, 1 fel (validering, nyckel, nätet), 2 fel användning.
+A data key (mode data) may only send data/*.json|csv|tsv|txt and dashboard.json (only "updated" is used); the rest
+comes from the current version. The client asks the server for the key's mode and then sends only those files, so
+the same directory works with both kinds of key. Without a dashboard.json it sends one with today's date.
+--overlay does the same for a full key (no files are removed).
+
+Environment:
+  DASHPOST_URL        the API address, required (e.g. https://example.com/dashboard/_api/v1)
+  DASHPOST_KEY        the key (dpk_…), or a file named by DASHPOST_KEY_FILE (default ~/.config/dashpost/push.key)
+The key is only sent in a header through a file descriptor, never on the command line.
+Docs: https://dashpost.56k.guru
+Exit: 0 ok, 1 error (validation, key, network), 2 wrong usage.
 EOF
 }
 
@@ -39,16 +42,16 @@ key() {
   local k="${DASHPOST_KEY:-}"
   if [ -z "$k" ] && [ -r "$KEY_FILE" ]; then k="$(head -n1 "$KEY_FILE")"; fi
   k="${k//[[:space:]]/}"
-  [[ "$k" =~ ^dpk_[0-9a-f]{10}_[A-Za-z0-9_-]{43}$ ]] || die "ingen giltig nyckel (sätt DASHPOST_KEY eller $KEY_FILE)"
+  [[ "$k" =~ ^dpk_[0-9a-f]{10}_[A-Za-z0-9_-]{43}$ ]] || die "no valid key (set DASHPOST_KEY, or put it in $KEY_FILE)"
   printf '%s' "$k"
 }
 
 check_url() {
-  [ -n "$URL" ] || die "DASHPOST_URL saknas (t.ex. https://example.com/dashboard/_api/v1, eller --url)"
+  [ -n "$URL" ] || die "DASHPOST_URL is missing (e.g. https://example.com/dashboard/_api/v1, or --url)"
   case "$URL" in
     https://*) ;;
     http://127.0.0.1:*|http://localhost:*) ;;
-    *) die "DASHPOST_URL måste vara https:// (http bara mot 127.0.0.1/localhost)" ;;
+    *) die "DASHPOST_URL must be https:// (http only for 127.0.0.1/localhost)" ;;
   esac
 }
 
@@ -64,7 +67,7 @@ call() {
   out="$TMP/svar"
   code="$(curl -sS -o "$out" -w '%{http_code}' -X "$method" \
     -H @<(printf 'Authorization: Bearer %s\n' "$k") \
-    "$@" "$URL$path")" || die "nätfel mot $URL"
+    "$@" "$URL$path")" || die "network error talking to $URL"
   if [ "${code:0:1}" != 2 ]; then
     cat "$out" >&2 2>/dev/null; echo >&2
     die "HTTP $code"
@@ -78,22 +81,30 @@ DATA_RE='^\./(dashboard\.json|data(/[A-Za-z0-9][A-Za-z0-9._-]*)*(\.(json|csv|tsv
 
 pack() { # <katalog> [data] -> $TMP/upload.tar.gz
   local dir="$1" only="${2:-}" bad
-  [ -d "$dir" ] || die "$dir: ingen katalog"
+  [ -d "$dir" ] || die "$dir: not a directory"
+  # A data key without dashboard.json: send data/ with a dashboard.json that only sets today's date.
+  if [ "$only" = data ] && [ ! -f "$dir/dashboard.json" ]; then
+    [ -d "$dir/data" ] || die "$dir: no data/ directory to send"
+    mkdir "$TMP/stage"
+    cp -R "$dir/data" "$TMP/stage/data"
+    printf '{"updated": "%s"}\n' "$(date -u +%F)" > "$TMP/stage/dashboard.json"
+    dir="$TMP/stage"
+  fi
   bad="$(cd "$dir" && find . -name '.*' ! -name . -prune -o ! -type f ! -type d -print | head -5)"
-  [ -z "$bad" ] || die "symlänkar/specialfiler är inte tillåtna: $(echo $bad)"
+  [ -z "$bad" ] || die "symlinks and special files are not allowed: $(echo $bad)"
   (cd "$dir" && find . -name '.*' ! -name . -prune -o \( -type f -o -type d \) -print0 | LC_ALL=C sort -z |
     if [ "$only" = data ]; then grep -zE "$DATA_RE"; else cat; fi |
     tar --null --no-recursion -T - --owner=0 --group=0 --numeric-owner -czf "$TMP/upload.tar.gz")
   if [ "$only" = data ]; then
-    [ -f "$dir/dashboard.json" ] || die "$dir/dashboard.json saknas"
+    [ -f "$dir/dashboard.json" ] || die "$dir/dashboard.json is missing"
     local skipped; skipped="$(cd "$dir" && find . -name '.*' ! -name . -prune -o -type f -print | grep -cvE "$DATA_RE" || true)"
-    [ "$skipped" = 0 ] || echo "dashpost-push: datanyckel – skickar bara dashboard.json och data/, $skipped andra filer hoppas över (layouten tas från aktuell version)" >&2
+    [ "$skipped" = 0 ] || echo "dashpost-push: data key – sending only dashboard.json and data/; $skipped other files skipped (the layout comes from the current version)" >&2
   fi
   local size; size="$(stat -c %s "$TMP/upload.tar.gz")"
-  [ "$size" -le $((20 * 1024 * 1024)) ] || die "arkivet är $size byte, gränsen är 20 MB"
+  [ "$size" -le $((20 * 1024 * 1024)) ] || die "the archive is $size bytes, the limit is 20 MB"
 }
 
-valid_name() { [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || { echo "dashpost-push: ogiltigt namn: $1" >&2; exit 2; }; }
+valid_name() { [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || { echo "dashpost-push: invalid name (a-z, 0-9, -): $1" >&2; exit 2; }; }
 
 init_dashboard() { # <namn> <katalog>
   local name="$1" dir="$2" today; today="$(date -u +%F)"
@@ -149,12 +160,12 @@ NOTE="" OVERLAY=0 MODE=push
 args=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    --note) NOTE="${2?--note kräver text}"; shift 2 ;;
+    --note) NOTE="${2?--note needs text}"; shift 2 ;;
     --overlay) OVERLAY=1; shift ;;
-    --url) URL="${2?--url kräver en adress}"; shift 2 ;;
+    --url) URL="${2?--url needs an address}"; shift 2 ;;
     --check|--versions|--get|--rollback|--list|--whoami|--init) MODE="${1#--}"; shift ;;
     -h|--help) usage; exit 0 ;;
-    -*) echo "dashpost-push: okänd flagga $1" >&2; usage >&2; exit 2 ;;
+    -*) echo "dashpost-push: unknown option $1" >&2; usage >&2; exit 2 ;;
     *) args+=("$1"); shift ;;
   esac
 done
@@ -163,9 +174,9 @@ set -- "${args[@]+"${args[@]}"}"
 if [ "$MODE" = init ]; then
   [ $# -eq 2 ] || { usage >&2; exit 2; }
   valid_name "$1"
-  [ ! -e "$2" ] || [ -z "$(ls -A "$2")" ] || die "$2 finns och är inte tom"
+  [ ! -e "$2" ] || [ -z "$(ls -A "$2")" ] || die "$2 exists and is not empty"
   init_dashboard "$1" "$2"
-  echo "Skapad: $2 (index.html, dashboard.json, data/data.json). Ändra och publicera med: dashpost-push $1 $2"
+  echo "Created $2 (index.html, dashboard.json, data/data.json). Edit, then publish with: dashpost-push $1 $2"
   exit 0
 fi
 
@@ -194,16 +205,16 @@ case "$MODE" in
     [ $# -eq 2 ] || [ $# -eq 3 ] || { usage >&2; exit 2; }
     valid_name "$1"
     ver="current"; dest="$2"; [ $# -eq 3 ] && { ver="$2"; dest="$3"; }
-    [[ "$ver" == current || "$ver" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}$ ]] || die "ogiltig version: $ver"
-    [ ! -e "$dest" ] || [ -z "$(ls -A "$dest")" ] || die "$dest finns och är inte tom"
+    [[ "$ver" == current || "$ver" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}$ ]] || die "invalid version: $ver"
+    [ ! -e "$dest" ] || [ -z "$(ls -A "$dest")" ] || die "$dest exists and is not empty"
     call GET "/d/$1/versions/$ver/archive" > "$TMP/arkiv.tar.gz"
     mkdir -p "$dest"
     tar -xzf "$TMP/arkiv.tar.gz" -C "$dest" --no-same-owner --no-same-permissions
-    echo "Hämtad: $1@$ver → $dest" ;;
+    echo "Downloaded $1@$ver to $dest" ;;
   rollback)
     [ $# -eq 2 ] || { usage >&2; exit 2; }
     valid_name "$1"
-    [[ "$2" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}$ ]] || die "ogiltig version: $2"
+    [[ "$2" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}$ ]] || die "invalid version: $2"
     call POST "/d/$1/current" -H "Content-Type: application/json" --data-binary "{\"version\":\"$2\"}"; echo ;;
   list)
     [ $# -eq 0 ] || { usage >&2; exit 2; }

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="sv">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -16,7 +16,7 @@
 </style>
 </head>
 <body>
-<nav class="dash-bar"><span>dashpost</span><a href="_auth/logout">Logga ut</a></nav>
+<nav class="dash-bar"><span>dashpost</span><span><a href="_shared/keys.html">API keys</a> · <a href="_auth/logout">Log out</a></span></nav>
 <main class="dash-main dl">
 <h1>Dashboards</h1>
 <ul id="list"><li>Laddar…</li></ul>
@@ -25,16 +25,16 @@
 fetch('dashboards.json', {cache: 'no-cache'}).then((r) => r.json()).then((list) => {
   const ul = document.getElementById('list');
   ul.replaceChildren();
-  list.sort((a, b) => a.title.localeCompare(b.title, 'sv')).forEach((d) => {
+  list.sort((a, b) => a.title.localeCompare(b.title)).forEach((d) => {
     const li = document.createElement('li'), a = document.createElement('a');
     a.href = encodeURIComponent(d.id) + '/';
     const b = document.createElement('b'); b.textContent = d.title;
     const p = document.createElement('p'); p.textContent = d.description || '';
-    const s = document.createElement('small'); s.textContent = (d.updated ? 'Uppdaterad ' + d.updated : '') + (d.versions > 1 ? ' · ' + d.versions + ' versioner' : '');
+    const s = document.createElement('small'); s.textContent = (d.updated ? 'Updated ' + d.updated : '') + (d.versions > 1 ? ' · ' + d.versions + ' versions' : '');
     a.append(b, p, s); li.append(a); ul.append(li);
   });
-  if (!list.length) ul.textContent = 'Inga dashboards publicerade.';
-}).catch(() => { document.getElementById('list').textContent = 'Kunde inte läsa listan.'; });
+  if (!list.length) ul.textContent = 'No dashboards published yet.';
+}).catch(() => { document.getElementById('list').textContent = 'Could not read the list.'; });
 </script>
 </body>
 </html>

@@ -253,3 +253,18 @@ Bibliotek läggs lokalt (CSP:n blockerar externa källor). SVG och JS kan bara l
 - Klienthemligheten läses från en fil, inte från miljön, så att den inte syns i `systemctl show` eller `/proc`.
 - Påbörjade inloggningar hålls i minnet (högst 256). nginx-mallen har därför en rate limit på `/dashboard/_auth/`
   (`dashpost_auth`, 60/min per IP), så att en enskild klient inte kan fylla listan.
+
+## Egna nycklar på webben (2026-12-12)
+
+- Inloggade (konton i allowlistan) skapar, listar och återkallar egna nycklar på `/dashboard/_shared/keys.html`
+  via `GET/POST /dashboard/_api/v1/keys` och `POST …/keys/<id>/revoke`. Nyckeln får fältet `owner`, och man ser
+  och återkallar bara sina egna.
+- CSRF: skrivning kräver en giltig session, `Origin` lika med en av `DASHPOST_ORIGINS` och
+  `Content-Type: application/json`. Ett formulär från en annan sajt kan inte uppfylla det, och en annan origin får
+  inte skicka JSON utan preflight, som tjänsten inte svarar på. Nyckel-API:t (Bearer) nekar fortfarande alla
+  anrop med `Origin`.
+- Standard är `*` och `full`, eftersom målet är att Claude ska kunna skapa dashboards. Sidan erbjuder `data` och
+  begränsade scopes. Högst 20 aktiva nycklar per konto och högst 365 dagar.
+- Risken från fynd 1 (full nyckel ⇒ JS på sajtens origin) gäller alla som får skapa full-nycklar. Den som står i
+  allowlistan räknas därför som betrodd att publicera kod. Stäng av med `DASHPOST_SELF_SERVICE=0` om det inte
+  stämmer.

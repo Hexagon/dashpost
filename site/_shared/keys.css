@@ -1,0 +1,23 @@
+.keys { max-width: 760px; }
+.keys h2 { font-size: var(--cds-font-size-heading); margin: 2rem 0 .75rem; }
+.keys h3 { font-size: var(--cds-font-size-body); margin: 1.25rem 0 .25rem; }
+.keys .muted { color: var(--color-fg-muted); }
+.keys form { display: grid; gap: .9rem; }
+.keys label { display: grid; gap: .25rem; }
+.keys fieldset { border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); display: grid; gap: .5rem; }
+.keys fieldset label { display: block; }
+.keys small { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); }
+.keys input:not([type=radio]), .keys select { font: inherit; padding: .4rem .6rem; border: 1px solid var(--color-border-line);
+  border-radius: 6px; background: var(--color-panel); color: var(--color-fg); max-width: 24rem; }
+.keys button { font: inherit; padding: .45rem .9rem; border: 1px solid var(--color-border-line); border-radius: 6px;
+  background: var(--color-panel); color: var(--color-fg); cursor: pointer; justify-self: start; }
+.keys button[type=submit] { background: var(--color-link); color: #fff; border-color: transparent; }
+.keys .copy { position: relative; }
+.keys pre { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: 6px; padding: .75rem;
+  overflow-x: auto; white-space: pre-wrap; word-break: break-all; font-size: .85rem; margin: .25rem 0; }
+.keys .copy button { position: absolute; top: .4rem; right: .4rem; font-size: .8rem; padding: .2rem .6rem; }
+.keys .warn { color: var(--color-bad); }
+.keys table { width: 100%; border-collapse: collapse; font-size: var(--cds-font-size-caption); }
+.keys th, .keys td { text-align: left; padding: .4rem .3rem; border-bottom: 1px solid var(--color-border-line); }
+.keys tr.inactive td { color: var(--color-fg-muted); text-decoration: line-through; }
+.keys #status.error { color: var(--color-bad); }

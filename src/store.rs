@@ -131,7 +131,7 @@ pub fn clean_path(raw: &str, max_depth: usize) -> Result<Option<String>, Error> 
     if s.is_empty() || s == "." {
         return Ok(None);
     }
-    let bad = || Error::Invalid(format!("otillåten sökväg: {:?}", raw.chars().take(120).collect::<String>()));
+    let bad = || Error::Invalid(format!("path not allowed: {:?}", raw.chars().take(120).collect::<String>()));
     if s.len() > 200 || s.starts_with('/') {
         return Err(bad());
     }
@@ -177,12 +177,12 @@ pub fn unpack(body: &[u8], dir: &Path, kind: Kind, lim: &Limits) -> Result<(), E
     // Taket skyddar mot gzip-bomber även i tar-huvudena (pax/GNU-långa namn läses in i minnet).
     let mut ar = tar::Archive::new(raw.take(lim.max_unpacked + 4 * 1024 * 1024));
     let mut w = Writer::new(dir, kind, lim);
-    let entries = ar.entries().map_err(|e| Error::Invalid(format!("inte ett tar-arkiv: {e}")))?;
+    let entries = ar.entries().map_err(|e| Error::Invalid(format!("not a tar archive: {e}")))?;
     for e in entries {
         let mut e = e.map_err(|e| Error::Invalid(format!("trasigt tar-arkiv: {e}")))?;
         let ty = e.header().entry_type();
         let path = String::from_utf8(e.path_bytes().into_owned())
-            .map_err(|_| Error::Invalid("sökväg som inte är UTF-8".into()))?;
+            .map_err(|_| Error::Invalid("path is not UTF-8".into()))?;
         w.count()?;
         match ty {
             tar::EntryType::XGlobalHeader => continue,
@@ -191,7 +191,7 @@ pub fn unpack(body: &[u8], dir: &Path, kind: Kind, lim: &Limits) -> Result<(), E
                 let size = e.header().size().map_err(|_| Error::Invalid("trasigt tar-huvud".into()))?;
                 w.file(&path, size, &mut e)?;
             }
-            other => return invalid(format!("{path}: bara vanliga filer och kataloger är tillåtna (typ {other:?})")),
+            other => return invalid(format!("{path}: only regular files and directories are allowed (type {other:?})")),
         }
     }
     Ok(())
@@ -211,7 +211,7 @@ pub fn import_dir(src: &Path, dir: &Path, lim: &Limits) -> Result<Vec<String>, E
             .map_err(io_err(here.display()))?;
         names.sort();
         for n in names {
-            let n = n.into_string().map_err(|_| Error::Invalid(format!("{rel}: filnamn som inte är UTF-8")))?;
+            let n = n.into_string().map_err(|_| Error::Invalid(format!("{rel}: file name is not UTF-8")))?;
             let r = if rel.is_empty() { n.clone() } else { format!("{rel}/{n}") };
             if n.starts_with('.') {
                 skipped.push(r);
@@ -221,7 +221,7 @@ pub fn import_dir(src: &Path, dir: &Path, lim: &Limits) -> Result<Vec<String>, E
             let m = fs::symlink_metadata(&p).map_err(io_err(p.display()))?;
             w.count()?;
             if m.file_type().is_symlink() {
-                return invalid(format!("{r}: symlänkar är inte tillåtna"));
+                return invalid(format!("{r}: symlinks are not allowed"));
             } else if m.is_dir() {
                 w.dir(&r)?;
                 walk(base, &r, w, skipped)?;
@@ -229,7 +229,7 @@ pub fn import_dir(src: &Path, dir: &Path, lim: &Limits) -> Result<Vec<String>, E
                 let mut f = File::open(&p).map_err(io_err(p.display()))?;
                 w.file(&r, m.len(), &mut f)?;
             } else {
-                return invalid(format!("{r}: bara vanliga filer och kataloger är tillåtna"));
+                return invalid(format!("{r}: only regular files and directories are allowed"));
             }
         }
         Ok(())
@@ -257,7 +257,7 @@ impl<'a> Writer<'a> {
     fn count(&mut self) -> Result<(), Error> {
         self.entries += 1;
         if self.entries > self.lim.max_files * 2 {
-            return invalid("för många poster i arkivet");
+            return invalid("too many entries in the archive");
         }
         Ok(())
     }
@@ -281,36 +281,36 @@ impl<'a> Writer<'a> {
     fn dir(&mut self, raw: &str) -> Result<(), Error> {
         let Some(rel) = clean_path(raw, self.lim.max_depth)? else { return Ok(()) };
         if self.kind == Kind::Data && rel != "data" && !rel.starts_with("data/") {
-            return invalid(format!("{rel}: en datanyckel får bara ladda upp under data/"));
+            return invalid(format!("{rel}: a data key may only upload files under data/"));
         }
         self.mkdirs(&rel)
     }
 
     fn file(&mut self, raw: &str, size: u64, r: &mut dyn Read) -> Result<(), Error> {
-        let rel = clean_path(raw, self.lim.max_depth)?.ok_or_else(|| Error::Invalid("fil utan namn".into()))?;
+        let rel = clean_path(raw, self.lim.max_depth)?.ok_or_else(|| Error::Invalid("file without a name".into()))?;
         let e = ext(&rel).unwrap_or_default();
         if !ALLOWED_EXT.contains(&e.as_str()) {
-            return invalid(format!("{rel}: filändelsen är inte tillåten (tillåtna: {})", ALLOWED_EXT.join(", ")));
+            return invalid(format!("{rel}: file type not allowed (allowed: {})", ALLOWED_EXT.join(", ")));
         }
         if self.kind == Kind::Data
             && rel != "dashboard.json"
             && !(rel.starts_with("data/") && DATA_EXT.contains(&e.as_str()))
         {
-            return invalid(format!("{rel}: en datanyckel får bara ladda upp data/*.{{{}}} och dashboard.json", DATA_EXT.join(",")));
+            return invalid(format!("{rel}: a data key may only upload data/*.{{{}}} and dashboard.json", DATA_EXT.join(",")));
         }
         if !self.seen.insert(rel.to_ascii_lowercase()) {
-            return invalid(format!("{rel}: finns två gånger"));
+            return invalid(format!("{rel}: appears twice"));
         }
         self.files += 1;
         if self.files > self.lim.max_files {
-            return invalid(format!("fler än {} filer", self.lim.max_files));
+            return invalid(format!("more than {} files", self.lim.max_files));
         }
         if size > self.lim.max_file {
-            return invalid(format!("{rel}: större än {} byte", self.lim.max_file));
+            return invalid(format!("{rel}: larger than {} bytes", self.lim.max_file));
         }
         self.total += size;
         if self.total > self.lim.max_unpacked {
-            return invalid(format!("uppackat större än {} byte", self.lim.max_unpacked));
+            return invalid(format!("larger than {} bytes unpacked", self.lim.max_unpacked));
         }
         if let Some((parent, _)) = rel.rsplit_once('/') {
             self.mkdirs(parent)?;
@@ -340,17 +340,17 @@ pub fn walk_files(dir: &Path) -> Result<Vec<(String, PathBuf)>, Error> {
         let here = if rel.is_empty() { dir.to_path_buf() } else { dir.join(&rel) };
         for e in fs::read_dir(&here).map_err(io_err(here.display()))? {
             let e = e.map_err(io_err(here.display()))?;
-            let n = e.file_name().into_string().map_err(|_| Error::Io("filnamn som inte är UTF-8".into()))?;
+            let n = e.file_name().into_string().map_err(|_| Error::Io("file name is not UTF-8".into()))?;
             let r = if rel.is_empty() { n } else { format!("{rel}/{n}") };
             let m = fs::symlink_metadata(e.path()).map_err(io_err(r.clone()))?;
             if m.file_type().is_symlink() {
-                return Err(Error::Io(format!("{r}: oväntad symlänk")));
+                return Err(Error::Io(format!("{r}: unexpected symlink")));
             } else if m.is_dir() {
                 stack.push(r);
             } else if m.is_file() {
                 out.push((r, e.path()));
             } else {
-                return Err(Error::Io(format!("{r}: oväntad specialfil")));
+                return Err(Error::Io(format!("{r}: unexpected special file")));
             }
         }
     }
@@ -371,7 +371,7 @@ pub fn check_manifest(bytes: &[u8], name: &str) -> Result<Map<String, Value>, Er
     let Value::Object(m) = v else { return invalid("dashboard.json ska vara ett objekt") };
     for k in m.keys() {
         if !MANIFEST_KEYS.contains(&k.as_str()) && !k.starts_with("x-") {
-            return invalid(format!("dashboard.json: okänt fält {k:?} (tillåtna: {}, x-…)", MANIFEST_KEYS.join(", ")));
+            return invalid(format!("dashboard.json: unknown field {k:?} (allowed: {}, x-…)", MANIFEST_KEYS.join(", ")));
         }
     }
     let s = |k: &str| m.get(k).and_then(Value::as_str);
@@ -384,21 +384,21 @@ pub fn check_manifest(bytes: &[u8], name: &str) -> Result<Map<String, Value>, Er
     }
     match s("description") {
         Some(t) if t.chars().count() <= 500 => {}
-        _ => return invalid("dashboard.json: description ska vara text, högst 500 tecken"),
+        _ => return invalid("dashboard.json: description must be text, at most 500 characters"),
     }
     if !s("updated").is_some_and(valid_date) {
-        return invalid("dashboard.json: updated ska vara ÅÅÅÅ-MM-DD");
+        return invalid("dashboard.json: updated must be YYYY-MM-DD");
     }
     if let Some(v) = m.get("source")
         && !v.as_str().is_some_and(|t| t.chars().count() <= 300) {
-            return invalid("dashboard.json: source ska vara text, högst 300 tecken");
+            return invalid("dashboard.json: source must be text, at most 300 characters");
         }
     if let Some(v) = m.get("tags") {
         let ok = v.as_array().is_some_and(|a| {
             a.len() <= 10 && a.iter().all(|t| t.as_str().is_some_and(|t| valid_name(t) && t.len() <= 30))
         });
         if !ok {
-            return invalid("dashboard.json: tags ska vara högst 10 namn (a-z, 0-9, -)");
+            return invalid("dashboard.json: tags must be at most 10 names (a-z, 0-9, -)");
         }
     }
     Ok(m)
@@ -409,9 +409,9 @@ pub fn check_manifest(bytes: &[u8], name: &str) -> Result<Map<String, Value>, Er
 pub fn validate(dir: &Path, name: &str) -> Result<(Map<String, Value>, usize, u64, String), Error> {
     let files = walk_files(dir)?;
     if !dir.join("index.html").is_file() {
-        return invalid("index.html saknas");
+        return invalid("index.html is missing");
     }
-    let manifest = fs::read(dir.join("dashboard.json")).map_err(|_| Error::Invalid("dashboard.json saknas".into()))?;
+    let manifest = fs::read(dir.join("dashboard.json")).map_err(|_| Error::Invalid("dashboard.json is missing".into()))?;
     let m = check_manifest(&manifest, name)?;
     let mut tree = Sha256::new();
     let mut bytes = 0;
@@ -420,7 +420,7 @@ pub fn validate(dir: &Path, name: &str) -> Result<(Map<String, Value>, usize, u6
         if ext(rel).as_deref() == Some("json") {
             let b = fs::read(p).map_err(io_err(rel))?;
             serde_json::from_slice::<serde::de::IgnoredAny>(&b)
-                .map_err(|e| Error::Invalid(format!("{rel}: ogiltig JSON: {e}")))?;
+                .map_err(|e| Error::Invalid(format!("{rel}: invalid JSON: {e}")))?;
         }
         tree.update(rel.as_bytes());
         tree.update(b"\0");
@@ -588,7 +588,7 @@ impl Store {
             files,
             bytes,
             tree,
-            note: Some("Innehållet före versionshanteringen".into()),
+            note: Some("Content from before versioning".into()),
             pinned: false,
         });
         ix.current = Some(id.clone());
@@ -654,10 +654,10 @@ impl Store {
         fill: impl FnOnce(&Path) -> Result<(), Error>,
     ) -> Result<Outcome, Error> {
         if !valid_name(name) {
-            return invalid("namnet får bara ha a-z, 0-9 och -");
+            return invalid("the name may only contain a-z, 0-9 and -");
         }
         if how.note.as_deref().is_some_and(|n| !valid_note(n)) {
-            return invalid("anteckningen får vara högst 200 tecken utan styrtecken");
+            return invalid("the note may be at most 200 characters, without control characters");
         }
         let _l = self.lock()?;
         self.migrate_locked(name, now)?;
@@ -681,7 +681,7 @@ impl Store {
         let cur = self.current(name);
         if how.kind != Kind::Full {
             let cur = cur.as_deref().ok_or_else(|| {
-                Error::NotFound(format!("{name} finns inte än; första publiceringen måste vara hel (full nyckel)"))
+                Error::NotFound(format!("{name} does not exist yet; the first publish must be complete (full key)"))
             })?;
             self.overlay(name, cur, stage, how.kind == Kind::Data, now)?;
         }
@@ -738,7 +738,7 @@ impl Store {
                         let v: Value = serde_json::from_slice(&b).map_err(|e| Error::Invalid(format!("dashboard.json: {e}")))?;
                         let u = v.get("updated").and_then(Value::as_str).unwrap_or("").to_string();
                         if !valid_date(&u) {
-                            return invalid("dashboard.json: updated ska vara ÅÅÅÅ-MM-DD");
+                            return invalid("dashboard.json: updated must be YYYY-MM-DD");
                         }
                         fs::remove_file(&dst).map_err(io_err(&rel))?;
                         u
@@ -815,15 +815,15 @@ impl Store {
         mine.push(stage.to_path_buf());
         let d = Self::usage(&mine)?;
         if d > self.lim.max_dashboard_bytes {
-            return Err(Error::Quota(format!("{name}: över kvoten {} byte (alla versioner)", self.lim.max_dashboard_bytes)));
+            return Err(Error::Quota(format!("{name}: over the quota of {} bytes (all versions)", self.lim.max_dashboard_bytes)));
         }
         let mut all = self.version_dirs(None)?;
         all.push(stage.to_path_buf());
         if Self::usage(&all)? > self.lim.max_total_bytes {
-            return Err(Error::Quota(format!("över totalkvoten {} byte", self.lim.max_total_bytes)));
+            return Err(Error::Quota(format!("over the total quota of {} bytes", self.lim.max_total_bytes)));
         }
         if free_bytes(&self.root)? < self.lim.min_free_bytes {
-            return Err(Error::Quota("för lite ledigt diskutrymme på servern".into()));
+            return Err(Error::Quota("not enough free disk space on the server".into()));
         }
         Ok(())
     }
@@ -890,12 +890,12 @@ impl Store {
     /// Byter aktuell version (rollback/framåt) till en befintlig version.
     pub fn set_current(&self, name: &str, id: &str) -> Result<(), Error> {
         if !valid_name(name) || !valid_version(id) {
-            return Err(Error::NotFound("okänd version".into()));
+            return Err(Error::NotFound("unknown version".into()));
         }
         let _l = self.lock()?;
         let mut ix = self.index(name)?;
         if !ix.versions.iter().any(|v| v.id == id) || !self.version_dir(name, id).is_dir() {
-            return Err(Error::NotFound(format!("{name}@{id} finns inte")));
+            return Err(Error::NotFound(format!("{name}@{id} does not exist")));
         }
         ix.current = Some(id.into());
         self.save_index(&ix)?;
@@ -906,7 +906,7 @@ impl Store {
     pub fn set_pinned(&self, name: &str, id: &str, pinned: bool) -> Result<(), Error> {
         let _l = self.lock()?;
         let mut ix = self.index(name)?;
-        let v = ix.versions.iter_mut().find(|v| v.id == id).ok_or_else(|| Error::NotFound(format!("{name}@{id} finns inte")))?;
+        let v = ix.versions.iter_mut().find(|v| v.id == id).ok_or_else(|| Error::NotFound(format!("{name}@{id} does not exist")))?;
         v.pinned = pinned;
         self.save_index(&ix)
     }
@@ -914,15 +914,15 @@ impl Store {
     /// Katalogen för en version (`current` = aktuell).
     pub fn resolve(&self, name: &str, id: &str) -> Result<PathBuf, Error> {
         if !valid_name(name) {
-            return Err(Error::NotFound("okänd dashboard".into()));
+            return Err(Error::NotFound("unknown dashboard".into()));
         }
-        let id = if id == "current" { self.current(name).ok_or_else(|| Error::NotFound(format!("{name} finns inte")))? } else { id.to_string() };
+        let id = if id == "current" { self.current(name).ok_or_else(|| Error::NotFound(format!("{name} does not exist")))? } else { id.to_string() };
         if !valid_version(&id) {
-            return Err(Error::NotFound("okänd version".into()));
+            return Err(Error::NotFound("unknown version".into()));
         }
         let d = self.version_dir(name, &id);
         if !d.is_dir() {
-            return Err(Error::NotFound(format!("{name}@{id} finns inte")));
+            return Err(Error::NotFound(format!("{name}@{id} does not exist")));
         }
         Ok(d)
     }
@@ -989,7 +989,7 @@ impl Store {
 /// Ledigt utrymme (för vanliga användare) på filsystemet där `p` ligger.
 pub fn free_bytes(p: &Path) -> Result<u64, Error> {
     use std::os::unix::ffi::OsStrExt;
-    let c = std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(|_| Error::Io("sökväg med NUL".into()))?;
+    let c = std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(|_| Error::Io("path contains NUL".into()))?;
     let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
     // SAFETY: c är en giltig C-sträng och s en giltig utdatabuffert.
     if unsafe { libc::statvfs(c.as_ptr(), &mut s) } != 0 {
@@ -1256,10 +1256,10 @@ mod tests {
         let root = t.0.join("root");
         fs::create_dir(&root).unwrap();
         let s = Store::new(&root, lim());
-        let (o, skipped) = s.publish_dir("b", &src, &full("lokal"), 1).unwrap();
+        let (o, skipped) = s.publish_dir("b", &src, &full("local"), 1).unwrap();
         assert_eq!(o.files, 3);
         assert_eq!(skipped, vec![".git".to_string()]);
         symlink("/etc/passwd", src.join("data/l.json")).unwrap();
-        assert!(matches!(s.publish_dir("b", &src, &full("lokal"), 2), Err(Error::Invalid(_))));
+        assert!(matches!(s.publish_dir("b", &src, &full("local"), 2), Err(Error::Invalid(_))));
     }
 }

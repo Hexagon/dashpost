@@ -8,6 +8,8 @@ After=network-online.target
 User=dashpost
 Environment=DASHPOST_LISTEN=127.0.0.1:7791
 Environment=DASHPOST_ROOT=/var/www/dashpost/dashboard
+# The site's origin: logged-in users create their own keys at /dashboard/_shared/keys.html (DASHPOST_SELF_SERVICE=0 turns it off).
+Environment=DASHPOST_ORIGINS=https://example.com
 # Nycklar (bara hashar): ~/.config/dashpost/keys. Granskningslogg: ~/.local/state/dashpost/audit.log.
 # Läsning med webbsession använder dashpost-auths ~/.config/dashpost-auth/{secret,allow}.
 ExecStart=/opt/dashpost/bin/dashpost serve

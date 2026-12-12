@@ -22,7 +22,7 @@ fn walk(dir: &Path, out: &mut Vec<String>) {
 fn main() {
     let root = std::env::var("CARGO_MANIFEST_DIR").unwrap();
     let mut files = Vec::new();
-    for d in ["web", "site", "deploy", "bin", "examples"] {
+    for d in ["web", "site", "deploy", "bin", "examples", "skills"] {
         println!("cargo:rerun-if-changed={d}");
         walk(&Path::new(&root).join(d), &mut files);
     }

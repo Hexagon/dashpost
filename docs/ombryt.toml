@@ -1,0 +1,11 @@
+[site]
+url = "https://dashpost.56k.guru"
+title = "dashpost"
+description = "Versioned dashboard publishing for humans and AI agents."
+language = "en"
+
+[build]
+src = "src"
+out = "_site"
+theme = "docs"
+strict_links = true

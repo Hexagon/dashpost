@@ -7,11 +7,14 @@ people, scripts and AI agents publish them over a small HTTPS API with scoped ke
 immutable version, and every dashboard gets a version picker so you can look at, or roll back to, any earlier
 version.
 
-It was built so that AI agents running in cloud sessions (for example scheduled Claude routines) can update a
-dashboard safely: by default a key may only replace the *data* of one dashboard, never its HTML or JavaScript.
+The intended flow: log in, create an API key on the **API keys** page, connect Claude once (two environment
+variables and a skill), then ask any Claude session or scheduled task to publish or update a dashboard.
 
-> Status: early (0.1). It runs in production for one site, but the configuration surface may still change.
-> Code comments, CLI messages and [docs/DESIGN.md](docs/DESIGN.md) are currently in Swedish.
+**Documentation: <https://dashpost.56k.guru>** – separate guides for [using](https://dashpost.56k.guru/use/) and
+[running](https://dashpost.56k.guru/run/) dashpost.
+
+> Status: early (0.x). It runs in production for one site, but the configuration surface may still change.
+> Code comments and [docs/DESIGN.md](docs/DESIGN.md) are in Swedish.
 
 ## Features
 
@@ -21,10 +24,13 @@ dashboard safely: by default a key may only replace the *data* of one dashboard,
 - **Publishing API** – `POST /dashboard/_api/v1/d/<name>/versions` with a tar(.gz) body; list, fetch and roll back
   versions. A one-file client, `bin/dashpost-push`, needs only bash, curl and tar.
 - **Scoped keys** – per publisher and purpose, limited to named dashboards (`sales`, `team-*`, `*`), with an
-  expiry. Mode `data` (default) may only upload `data/*.{json,csv,tsv,txt}` and `dashboard.json`; mode `full` may
+  expiry. Mode `data` may only upload `data/*.{json,csv,tsv,txt}` and `dashboard.json`; mode `full` may
   upload everything. Keys are stored as hashes only and can be revoked instantly.
 - **Login** – `dashpost-auth` protects `/dashboard/` through nginx `auth_request`, with an allowlist of accounts.
-  Sign in with [rootcard](https://rootcard.org), GitHub or Google (OAuth with PKCE), in any combination.
+  [rootcard](https://rootcard.org) is the simplest and works out of the box; GitHub and Google (OAuth with PKCE)
+  are optional and only shown on the login page when configured.
+- **Self-service keys** – everyone on the allowlist can create, list and revoke their own keys on the web, with
+  copy-paste steps to connect Claude (the server also serves the matching skill).
 - **Hardening** – loopback-only services, strict path and file-type validation (no symlinks, no traversal, no
   hidden files), size limits and quotas, gzip-bomb protection, per-IP and per-key rate limits, CSRF-proof writes,
   a strict CSP for dashboards, and a JSON audit log that never contains keys. See [docs/DESIGN.md](docs/DESIGN.md).
@@ -58,7 +64,8 @@ See [examples/hello](examples/hello).
 
 ## Install
 
-Requires Rust (edition 2024), nginx with TLS, rsync, and a [rootcard](https://rootcard.org) account to log in with.
+Requires Rust (edition 2024) or a [release binary](https://github.com/Hexagon/dashpost/releases), nginx with TLS,
+rsync, and an account to log in with – [rootcard](https://rootcard.org) needs no setup at all.
 
 ```sh
 cargo install dashpost          # or: cargo build --release in a clone
@@ -76,7 +83,8 @@ misconfigured nginx never makes dashboards public. The files in `deploy/` are th
 
 ## Publishing from anywhere
 
-Create a key on the server (it is printed once):
+Create a key on the **API keys** page (`/dashboard/_shared/keys.html`, linked from the start page), or on the
+server (printed once):
 
 ```sh
 dashpost key new --name sales-routine --scope sales --mode data --days 90 --out sales.key
@@ -109,13 +117,21 @@ curl -fsS -H @<(printf 'Authorization: Bearer %s\n' "$DASHPOST_KEY") \
 ### AI agents
 
 [skills/dashpost/SKILL.md](skills/dashpost/SKILL.md) is a ready-made skill (Claude Code / Agent Skills format) that
-teaches an agent the workflow: fetch the client, `--get` the current version, change the data, `--check`, publish,
-roll back. Copy it to `~/.claude/skills/dashpost/` or your project's `.claude/skills/`.
+teaches an agent the workflow: fetch the client, create or `--get` a dashboard, `--check`, publish, roll back. The
+server serves it too, so a cloud environment's setup script can install it:
+
+```sh
+mkdir -p ~/.claude/skills/dashpost && curl -fsS -H "Authorization: Bearer $DASHPOST_KEY" \
+  "$DASHPOST_URL/client/dashpost-skill" -o ~/.claude/skills/dashpost/SKILL.md
+```
+
+See [Claude and schedules](https://dashpost.56k.guru/use/agents/) for scheduled tasks.
 
 Advice:
 
-- Give agents `data` keys scoped to one dashboard, with a short expiry. Never give a `full` key to an environment
-  that reads untrusted content: a prompt injection could then publish JavaScript to your site's origin.
+- A `full` key can publish JavaScript to your site: give it only to environments you trust. For scheduled tasks
+  that read untrusted content, use `data` keys scoped to the dashboards they update. Never give a `full` key to an
+  environment that reads untrusted content: a prompt injection could then publish JavaScript to your site's origin.
 - Keep keys in environment variables or files, never in prompts, logs or commits.
 - A `data` key cannot change code, but only if your dashboards render data safely: use `textContent` or
   `dash.esc()`, never raw `innerHTML` with values from `data/`.
@@ -130,6 +146,8 @@ Advice:
 | `DASHPOST_KEYS` | `~/.config/dashpost/keys` | key hashes |
 | `DASHPOST_AUDIT` | `~/.local/state/dashpost/audit.log` | audit log |
 | `DASHPOST_KEEP` | `20` | versions kept per dashboard |
+| `DASHPOST_ORIGINS` | `DASHPOST_AUTH_ORIGINS` | site origin(s); required for the API keys page (CSRF check) |
+| `DASHPOST_SELF_SERVICE` | `1` | `0` turns off creating keys on the web |
 | `DASHPOST_CLIENTS_DIR` | – | extra scripts served at `/client/<name>` (same auth), e.g. a wrapper with your URL preset |
 | `DASHPOST_MAX_UPLOAD_MB`, `_MAX_UNPACKED_MB`, `_MAX_DASHBOARD_MB`, `_MAX_TOTAL_MB`, `_MIN_FREE_MB` | 20, 50, 200, 1024, 2048 | limits and quotas |
 | `DASHPOST_AUTH_ORIGINS` | – (required) | site origin(s), comma separated |

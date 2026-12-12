@@ -6,8 +6,22 @@ GitHub release notes.
 
 ## [Unreleased]
 
+### Changed
+
+- All messages, the login page, the runtime and the CLI are in English.
+- Dates and sorting on the start page and in the version dropdown follow the browser's language.
+
 ### Added
 
+- **API keys page** (`/dashboard/_shared/keys.html`, linked from the start page): logged-in users create, list
+  and revoke their own keys (default: all dashboards, full, 90 days) and get copy-paste steps to connect Claude:
+  environment variables, a one-line skill install, and an example request. `DASHPOST_ORIGINS` (falls back to
+  `DASHPOST_AUTH_ORIGINS`); `DASHPOST_SELF_SERVICE=0` turns it off.
+- The skill is served at `/client/dashpost-skill`, and covers creating new dashboards as well as updating them.
+- The login page shows the account id when an account is not on the allowlist, to send to the owner.
+- `dashpost-push` sends a `dashboard.json` with today's date when a data-key upload has none.
+- Documentation site at <https://dashpost.56k.guru> (built with ombryt, deployed to GitHub Pages), with separate
+  guides for using and running dashpost.
 - Login with GitHub and Google (OAuth 2.0 authorization code with PKCE, single-use state bound to the browser) as
   alternatives to rootcard. Allowlist entries `github:<id>` and `google:<sub>`. `DASHPOST_AUTH_ROOTCARD=0` turns
   rootcard off.

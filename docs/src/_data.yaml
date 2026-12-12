@@ -1,0 +1,10 @@
+top_links:
+  - title: GitHub
+    url: https://github.com/Hexagon/dashpost
+  - title: crates.io
+    url: https://crates.io/crates/dashpost
+nav_links:
+  - title: Changelog
+    url: https://github.com/Hexagon/dashpost/blob/main/CHANGELOG.md
+  - title: Design notes (Swedish)
+    url: https://github.com/Hexagon/dashpost/blob/main/docs/DESIGN.md

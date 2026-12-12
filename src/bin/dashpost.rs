@@ -47,6 +47,10 @@ struct Config {
     audit: PathBuf,
     allow_file: PathBuf,
     secret_file: PathBuf,
+    /// Sajtens origin(s), för nyckelsidan (skrivning med webbsession kräver att Origin stämmer).
+    origins: Vec<String>,
+    /// Inloggade får skapa egna nycklar på webben.
+    self_service: bool,
     /// Egna klientskript som delas ut på `/client/<namn>` (t.ex. omslag med sajtens adress), eller inga.
     clients: Option<PathBuf>,
     lim: Limits,
@@ -62,6 +66,12 @@ fn config() -> Config {
         allow_file: PathBuf::from(env("DASHPOST_AUTH_ALLOW_FILE", &conf.join("dashpost-auth/allow").to_string_lossy())),
         secret_file: PathBuf::from(env("DASHPOST_AUTH_SECRET_FILE", &conf.join("dashpost-auth/secret").to_string_lossy())),
         clients: Some(env("DASHPOST_CLIENTS_DIR", "")).filter(|d| !d.is_empty()).map(PathBuf::from),
+        origins: env("DASHPOST_ORIGINS", &env("DASHPOST_AUTH_ORIGINS", ""))
+            .split(',')
+            .map(|s| s.trim().trim_end_matches('/').to_string())
+            .filter(|s| !s.is_empty())
+            .collect(),
+        self_service: env("DASHPOST_SELF_SERVICE", "1") != "0",
         lim: Limits {
             keep: env("DASHPOST_KEEP", &d.keep.to_string()).parse().unwrap_or(d.keep),
             max_upload: mb("DASHPOST_MAX_UPLOAD_MB", 20),
@@ -98,6 +108,8 @@ struct App {
     session_secret: Option<Vec<u8>>,
     limiter: Mutex<HashMap<String, Vec<i64>>>,
     heavy: Arc<Semaphore>,
+    /// Skrivningar till nyckelfilen från tjänsten görs en i taget.
+    keys_lock: Mutex<()>,
 }
 
 enum Who {
@@ -126,13 +138,13 @@ fn store_err(e: &Error) -> Response {
         Error::Invalid(m) => err(StatusCode::BAD_REQUEST, "invalid", m),
         Error::NotFound(m) => err(StatusCode::NOT_FOUND, "not_found", m),
         Error::Quota(m) => err(StatusCode::INSUFFICIENT_STORAGE, "quota", m),
-        Error::Io(_) => err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "serverfel (se loggen)"),
+        Error::Io(_) => err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "server error (see the log)"),
     }
 }
 
 /// Klientens IP enligt nginx (tjänsten lyssnar bara på loopback, så bara nginx eller lokala processer når den).
 fn ip(h: &HeaderMap) -> String {
-    h.get("x-real-ip").and_then(|v| v.to_str().ok()).unwrap_or("lokal").chars().take(45).collect()
+    h.get("x-real-ip").and_then(|v| v.to_str().ok()).unwrap_or("local").chars().take(45).collect()
 }
 
 impl App {
@@ -155,15 +167,38 @@ impl App {
     }
 
     fn session_ok(&self, h: &HeaderMap) -> bool {
-        let Some(secret) = &self.session_secret else { return false };
+        self.session_account(h).is_some()
+    }
+
+    /// Kontot bakom en giltig webbsession som finns i allowlistan.
+    fn session_account(&self, h: &HeaderMap) -> Option<String> {
+        let secret = self.session_secret.as_ref()?;
         let token = h.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).find_map(|v| {
             v.split(';').find_map(|kv| {
                 let (k, val) = kv.trim().split_once('=')?;
                 (k == core::COOKIE).then(|| val.to_string())
             })
         });
-        let Some(account) = token.and_then(|t| core::check_token(secret, &t, now())) else { return false };
-        std::fs::read_to_string(&self.cfg.allow_file).is_ok_and(|t| core::parse_allowlist(&t).contains(&account))
+        let account = token.and_then(|t| core::check_token(secret, &t, now()))?;
+        std::fs::read_to_string(&self.cfg.allow_file)
+            .is_ok_and(|t| core::parse_allowlist(&t).contains(&account))
+            .then_some(account)
+    }
+
+    /// För nyckelsidan: inloggad, och vid skrivning en begäran från sajten själv (Origin) med JSON. En annan sajt
+    /// kan inte skicka JSON med rätt Origin, så kakan räcker inte för CSRF.
+    fn web_user(&self, h: &HeaderMap, write: bool) -> Result<String, Response> {
+        if !self.cfg.self_service || self.cfg.origins.is_empty() {
+            return Err(err(StatusCode::NOT_FOUND, "disabled", "creating keys on the web is turned off on this server"));
+        }
+        if write {
+            let origin = h.get(header::ORIGIN).and_then(|v| v.to_str().ok()).unwrap_or("");
+            let json = h.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|c| c.starts_with("application/json"));
+            if !json || !self.cfg.origins.iter().any(|o| o == origin) {
+                return Err(err(StatusCode::FORBIDDEN, "bad_origin", "request must come from this site"));
+            }
+        }
+        self.session_account(h).ok_or_else(|| err(StatusCode::UNAUTHORIZED, "login_required", "log in first"))
     }
 
     /// Nyckel i `Authorization: Bearer …`, eller (bara för läsning) en giltig dash-session.
@@ -171,23 +206,23 @@ impl App {
         let ip = ip(h);
         if write && h.contains_key(header::ORIGIN) {
             // Webbläsare skickar alltid Origin på POST; API:t är bara till för skript (skydd mot CSRF).
-            return Err(err(StatusCode::FORBIDDEN, "browser", "skrivning går bara med nyckel från ett skript"));
+            return Err(err(StatusCode::FORBIDDEN, "browser", "writing only works with a key, from a script"));
         }
         let Some(authz) = h.get(header::AUTHORIZATION) else {
             if !write && self.session_ok(h) {
                 return Ok(Who::Session);
             }
-            return Err(err(StatusCode::UNAUTHORIZED, "key_required", "nyckel saknas (Authorization: Bearer …)"));
+            return Err(err(StatusCode::UNAUTHORIZED, "key_required", "key missing (Authorization: Bearer …)"));
         };
         if !self.rate(format!("fail:{ip}"), MAX_FAILS, FAIL_WINDOW, false) {
-            return Err(err(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "för många felaktiga nycklar, vänta"));
+            return Err(err(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "too many wrong keys, wait a while"));
         }
         let token = authz.to_str().ok().and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("").trim();
         let keys = match keys::load(&self.cfg.keys) {
             Ok(k) => k,
             Err(e) => {
                 eprintln!("dashpost: {e}");
-                return Err(err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "serverfel"));
+                return Err(err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "server error"));
             }
         };
         match keys::verify(&keys, token, now()) {
@@ -198,9 +233,9 @@ impl App {
                 let id = keys::parse_token(token).map(|(id, _)| id.to_string());
                 audit(&self.cfg.audit, json!({"ip": ip, "action": action, "status": 401, "key": id, "error": format!("{e:?}")}));
                 let msg = match e {
-                    AuthError::Expired => "nyckeln har gått ut",
-                    AuthError::Revoked => "nyckeln är återkallad",
-                    AuthError::Invalid => "ogiltig nyckel",
+                    AuthError::Expired => "the key has expired",
+                    AuthError::Revoked => "the key has been revoked",
+                    AuthError::Invalid => "invalid key",
                 };
                 Err(err(StatusCode::UNAUTHORIZED, "bad_key", msg))
             }
@@ -238,7 +273,11 @@ async fn client(State(app): St, UrlPath(name): UrlPath<String>, h: HeaderMap) ->
     if name == "dashpost-push" {
         return sh(CLIENT.as_bytes().to_vec());
     }
-    let missing = || err(StatusCode::NOT_FOUND, "not_found", "ingen sådan klient");
+    if name == "dashpost-skill" {
+        let skill = dashpost::assets::get("skills/dashpost/SKILL.md").unwrap_or_default();
+        return ([(header::CONTENT_TYPE, "text/markdown; charset=utf-8")], skill.to_vec()).into_response();
+    }
+    let missing = || err(StatusCode::NOT_FOUND, "not_found", "no such client");
     let Some(dir) = app.cfg.clients.as_ref().filter(|_| store::valid_name(&name)) else {
         return missing();
     };
@@ -250,6 +289,120 @@ async fn client(State(app): St, UrlPath(name): UrlPath<String>, h: HeaderMap) ->
         },
         _ => missing(),
     }
+}
+
+// ---------------------------------------------------------------- egna nycklar (webben)
+
+/// Högst så många giltiga nycklar per konto från webben.
+const MAX_WEB_KEYS: usize = 20;
+
+fn key_json(k: &Key, t: i64) -> Value {
+    let state = if k.revoked.is_some() { "revoked" } else if k.expires <= t { "expired" } else { "active" };
+    json!({"id": k.id, "name": k.name, "scopes": k.scopes, "mode": k.mode, "created": k.created,
+        "expires": iso(k.expires), "state": state})
+}
+
+async fn my_keys(State(app): St, h: HeaderMap) -> Response {
+    let account = match app.web_user(&h, false) {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    let t = now();
+    match keys::load(&app.cfg.keys) {
+        Ok(all) => Json(json!({
+            "account": account,
+            "keys": all.iter().filter(|k| k.owner.as_deref() == Some(account.as_str())).rev().map(|k| key_json(k, t)).collect::<Vec<_>>(),
+        }))
+        .into_response(),
+        Err(e) => {
+            eprintln!("dashpost: {e}");
+            err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "server error")
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct NewKey {
+    name: Option<String>,
+    scopes: Option<Vec<String>>,
+    mode: Option<Mode>,
+    days: Option<i64>,
+}
+
+async fn create_key(State(app): St, h: HeaderMap, body: Bytes) -> Response {
+    let account = match app.web_user(&h, true) {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    let Ok(req) = serde_json::from_slice::<NewKey>(&body) else {
+        return err(StatusCode::BAD_REQUEST, "invalid", "expected JSON {name, scopes, mode, days}");
+    };
+    let name = req.name.unwrap_or_else(|| "claude".into());
+    let scopes = req.scopes.filter(|s| !s.is_empty()).unwrap_or_else(|| vec!["*".into()]);
+    let mode = req.mode.unwrap_or(Mode::Full);
+    let days = req.days.unwrap_or(90);
+    let _guard = app.keys_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let mut all = match keys::load(&app.cfg.keys) {
+        Ok(k) => k,
+        Err(e) => {
+            eprintln!("dashpost: {e}");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "server error");
+        }
+    };
+    let t = now();
+    let active = all.iter().filter(|k| k.owner.as_deref() == Some(account.as_str()) && k.revoked.is_none() && k.expires > t).count();
+    if active >= MAX_WEB_KEYS {
+        return err(StatusCode::TOO_MANY_REQUESTS, "too_many_keys", "you have too many active keys; revoke one first");
+    }
+    let mut rnd = |b: &mut [u8]| getrandom::getrandom(b).expect("random");
+    let (mut k, token) = match keys::new_key(&name, scopes, mode, days, t, &mut rnd) {
+        Ok(x) => x,
+        Err(e) => return err(StatusCode::BAD_REQUEST, "invalid", &e),
+    };
+    if all.iter().any(|x| x.id == k.id) {
+        return err(StatusCode::SERVICE_UNAVAILABLE, "busy", "try again");
+    }
+    k.owner = Some(account.clone());
+    all.push(k.clone());
+    if let Err(e) = keys::save(&app.cfg.keys, &all) {
+        eprintln!("dashpost: {e}");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "server error");
+    }
+    audit(&app.cfg.audit, json!({"ip": ip(&h), "action": "key_new", "via": "web", "owner": account, "key": k.id,
+        "by": k.name, "scopes": k.scopes, "mode": k.mode, "expires": iso(k.expires), "status": 200}));
+    let mut v = key_json(&k, t);
+    v["key"] = Value::from(token);
+    let mut r = Json(v).into_response();
+    r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    r
+}
+
+async fn revoke_key(State(app): St, UrlPath(id): UrlPath<String>, h: HeaderMap) -> Response {
+    let account = match app.web_user(&h, true) {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    let _guard = app.keys_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let mut all = match keys::load(&app.cfg.keys) {
+        Ok(k) => k,
+        Err(e) => {
+            eprintln!("dashpost: {e}");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "server error");
+        }
+    };
+    let Some(k) = all.iter_mut().find(|k| k.id == id && k.owner.as_deref() == Some(account.as_str())) else {
+        return err(StatusCode::NOT_FOUND, "not_found", "no such key of yours");
+    };
+    if k.revoked.is_none() {
+        k.revoked = Some(iso(now()));
+    }
+    let name = k.name.clone();
+    if let Err(e) = keys::save(&app.cfg.keys, &all) {
+        eprintln!("dashpost: {e}");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "server error");
+    }
+    audit(&app.cfg.audit, json!({"ip": ip(&h), "action": "key_revoke", "via": "web", "owner": account, "key": id, "by": name, "status": 200}));
+    Json(json!({"ok": true})).into_response()
 }
 
 async fn list(State(app): St, h: HeaderMap) -> Response {
@@ -266,7 +419,7 @@ async fn list(State(app): St, h: HeaderMap) -> Response {
 fn readable(app: &App, h: &HeaderMap, name: &str, action: &str) -> Result<(), Response> {
     let who = app.auth(h, false, action)?;
     if !store::valid_name(name) || !who.may_read(name) {
-        return Err(err(StatusCode::FORBIDDEN, "out_of_scope", "nyckeln gäller inte den här dashboarden"));
+        return Err(err(StatusCode::FORBIDDEN, "out_of_scope", "the key does not cover this dashboard"));
     }
     Ok(())
 }
@@ -292,7 +445,7 @@ async fn manifest(State(app): St, h: HeaderMap, UrlPath((name, id)): UrlPath<(St
     };
     match std::fs::read(dir.join("dashboard.json")) {
         Ok(b) => ([(header::CONTENT_TYPE, "application/json")], b).into_response(),
-        Err(_) => err(StatusCode::NOT_FOUND, "not_found", "dashboard.json saknas"),
+        Err(_) => err(StatusCode::NOT_FOUND, "not_found", "dashboard.json is missing"),
     }
 }
 
@@ -301,13 +454,13 @@ async fn archive(State(app): St, h: HeaderMap, UrlPath((name, id)): UrlPath<(Str
         return r;
     }
     let Ok(_permit) = app.heavy.clone().try_acquire_owned() else {
-        return err(StatusCode::SERVICE_UNAVAILABLE, "busy", "upptagen, försök igen");
+        return err(StatusCode::SERVICE_UNAVAILABLE, "busy", "busy, try again");
     };
     let app2 = app.clone();
     match tokio::task::spawn_blocking(move || app2.store.archive(&name, &id)).await {
         Ok(Ok(b)) => ([(header::CONTENT_TYPE, "application/gzip")], b).into_response(),
         Ok(Err(e)) => store_err(&e),
-        Err(_) => err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "serverfel"),
+        Err(_) => err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "server error"),
     }
 }
 
@@ -321,14 +474,14 @@ struct PublishQuery {
 
 fn writable(app: &App, h: &HeaderMap, name: &str, action: &str) -> Result<Key, Response> {
     let Who::Key(k) = app.auth(h, true, action)? else {
-        return Err(err(StatusCode::UNAUTHORIZED, "key_required", "skrivning kräver nyckel"));
+        return Err(err(StatusCode::UNAUTHORIZED, "key_required", "writing requires a key"));
     };
     if !store::valid_name(name) {
-        return Err(err(StatusCode::BAD_REQUEST, "invalid", "namnet får bara ha a-z, 0-9 och -"));
+        return Err(err(StatusCode::BAD_REQUEST, "invalid", "the name may only contain a-z, 0-9 and -"));
     }
     if !k.allows(name) {
         audit(&app.cfg.audit, json!({"ip": ip(h), "action": action, "dashboard": name, "key": k.id, "by": k.name, "status": 403}));
-        return Err(err(StatusCode::FORBIDDEN, "out_of_scope", "nyckeln gäller inte den här dashboarden"));
+        return Err(err(StatusCode::FORBIDDEN, "out_of_scope", "the key does not cover this dashboard"));
     }
     Ok(k)
 }
@@ -347,12 +500,12 @@ async fn publish(
     let flag = |v: &Option<String>| v.as_deref().is_some_and(|v| v == "1" || v == "true");
     let dry_run = flag(&q.dry_run);
     if !dry_run && !app.rate(format!("pub:{}", k.id), MAX_PUBLISH_PER_HOUR, 3600, true) {
-        return err(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "för många publiceringar den senaste timmen");
+        return err(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "too many publishes in the last hour");
     }
     let note = match h.get("x-dash-note").map(|v| String::from_utf8(v.as_bytes().to_vec())) {
         None => None,
         Some(Ok(n)) if store::valid_note(&n) => Some(n),
-        Some(_) => return err(StatusCode::BAD_REQUEST, "invalid", "X-Dash-Note: högst 200 tecken UTF-8 utan styrtecken"),
+        Some(_) => return err(StatusCode::BAD_REQUEST, "invalid", "X-Dash-Note: at most 200 characters of UTF-8, without control characters"),
     };
     let kind = match (k.mode, flag(&q.overlay)) {
         (Mode::Data, _) => Kind::Data,
@@ -360,7 +513,7 @@ async fn publish(
         (Mode::Full, false) => Kind::Full,
     };
     let Ok(_permit) = app.heavy.clone().try_acquire_owned() else {
-        return err(StatusCode::SERVICE_UNAVAILABLE, "busy", "upptagen, försök igen");
+        return err(StatusCode::SERVICE_UNAVAILABLE, "busy", "busy, try again");
     };
     let how = Publish { kind, dry_run, by: k.name.clone(), key: Some(k.id.clone()), note };
     let size = body.len();
@@ -385,7 +538,7 @@ async fn publish(
             log["error"] = e.to_string().chars().take(300).collect::<String>().into();
             store_err(&e)
         }
-        Err(_) => err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "serverfel"),
+        Err(_) => err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "server error"),
     };
     if !dry_run {
         audit(&app.cfg.audit, log);
@@ -415,7 +568,7 @@ async fn set_current(State(app): St, h: HeaderMap, UrlPath(name): UrlPath<String
     match r {
         Ok(Ok(())) => Json(json!({ "ok": true, "current": b.version })).into_response(),
         Ok(Err(e)) => store_err(&e),
-        Err(_) => err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "serverfel"),
+        Err(_) => err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "server error"),
     }
 }
 
@@ -423,28 +576,31 @@ async fn serve(cfg: Config) -> Result<(), String> {
     let listen = env("DASHPOST_LISTEN", "127.0.0.1:7791");
     let addr: SocketAddr = listen.parse().map_err(|_| format!("DASHPOST_LISTEN: {listen}"))?;
     if !addr.ip().is_loopback() {
-        return Err(format!("{listen}: tjänsten får bara lyssna på loopback (nginx står framför)"));
+        return Err(format!("{listen}: the service may only listen on loopback (nginx is in front)"));
     }
     if !cfg.root.is_dir() {
-        return Err(format!("{}: finns inte", cfg.root.display()));
+        return Err(format!("{}: does not exist", cfg.root.display()));
     }
     let session_secret = std::fs::read(&cfg.secret_file).ok().filter(|s| s.len() >= 32);
     if session_secret.is_none() {
-        eprintln!("dashpost: ingen dash-auth-hemlighet ({}), läsning med webbsession avstängd", cfg.secret_file.display());
+        eprintln!("dashpost: no dashpost-auth secret ({}), reading with a browser session is off", cfg.secret_file.display());
     }
     let max_upload = cfg.lim.max_upload as usize;
-    eprintln!("dashpost: lyssnar på {listen}, lager {}, nycklar {}", cfg.root.display(), cfg.keys.display());
+    eprintln!("dashpost: listening on {listen}, store {}, keys {}", cfg.root.display(), cfg.keys.display());
     let app = Arc::new(App {
         store: Store::new(cfg.root.clone(), cfg.lim.clone()),
         cfg,
         session_secret,
         limiter: Mutex::new(HashMap::new()),
         heavy: Arc::new(Semaphore::new(2)),
+        keys_lock: Mutex::new(()),
     });
     let router = Router::new()
         .route(&format!("{BASE}/health"), get(health))
         .route(&format!("{BASE}/whoami"), get(whoami))
         .route(&format!("{BASE}/client/{{name}}"), get(client))
+        .route(&format!("{BASE}/keys"), get(my_keys).post(create_key))
+        .route(&format!("{BASE}/keys/{{id}}/revoke"), post(revoke_key))
         .route(&format!("{BASE}/d"), get(list))
         .route(&format!("{BASE}/d/{{name}}/versions"), get(versions).post(publish))
         .route(&format!("{BASE}/d/{{name}}/versions/{{id}}/manifest"), get(manifest))
@@ -464,32 +620,33 @@ async fn serve(cfg: Config) -> Result<(), String> {
 // ---------------------------------------------------------------- CLI
 
 const USAGE: &str = "\
-dashpost – versionslager och publicerings-API för dashboards
+dashpost – versioned store and publishing API for dashboards
 
-Lagret:
-  serve                                tjänsten (127.0.0.1:7791, DASHPOST_LISTEN)
-  publish <namn> <katalog> [--note T] [--dry-run]
-                                       publicera en lokal katalog som ny version
-  migrate                              gör om äldre publiceringar (vanliga kataloger) till versioner
-  versions <namn>                      lista versioner
-  rollback <namn> <version>            byt aktuell version
-  pin|unpin <namn> <version>           skydda en version från gallring
-  prune <namn>                         gallra nu
-  regen                                bygg om dashboards.json
-  Alla tar --root DIR (standard /var/www/dashpost/dashboard, DASHPOST_ROOT).
+The store:
+  serve                                the service (127.0.0.1:7791, DASHPOST_LISTEN)
+  publish <name> <dir> [--note T] [--dry-run]
+                                       publish a local directory as a new version
+  migrate                              turn plain directories from before versioning into versions
+  versions <name>                      list versions
+  rollback <name> <version>            change the current version
+  pin|unpin <name> <version>           keep a version from being pruned
+  prune <name>                         prune now
+  regen                                rebuild dashboards.json
+  All take --root DIR (default /var/www/dashpost/dashboard, DASHPOST_ROOT).
 
 Installation:
   setup --origin https://example.com [--user dashpost] [--root-dir /var/www/dashpost/dashboard]
-        [--prefix /opt/dashpost] <utkatalog>
-                                       skriv systemd-, nginx- och webbfiler plus INSTALL.md (rör inte systemet)
+        [--prefix /opt/dashpost] <out-dir>
+                                       write systemd, nginx and web files plus INSTALL.md (changes nothing)
 
-Nycklar (~/.config/dashpost/keys, bara hashar):
-  key new --name N --scope a[,b,prefix-*] [--mode data|full] [--days 1-365] [--out FIL]
-                                       nyckeln skrivs EN gång till stdout (eller FIL, 600)
+Keys (~/.config/dashpost/keys, hashes only):
+  key new --name N --scope a[,b,prefix-*] [--mode data|full] [--days 1-365] [--out FILE]
+                                       the key is printed ONCE (or written to FILE, mode 600)
   key list
   key revoke <id>
 
-Exit: 0 ok, 1 fel, 2 fel användning.";
+Docs: https://dashpost.56k.guru
+Exit: 0 ok, 1 error, 2 wrong usage.";
 
 fn take_opt(args: &mut Vec<String>, flag: &str) -> Result<Option<String>, String> {
     match args.iter().position(|a| a == flag) {
@@ -499,7 +656,7 @@ fn take_opt(args: &mut Vec<String>, flag: &str) -> Result<Option<String>, String
             args.remove(i);
             Ok(Some(v))
         }
-        Some(_) => Err(format!("{flag} kräver ett värde")),
+        Some(_) => Err(format!("{flag} needs a value")),
     }
 }
 
@@ -531,7 +688,7 @@ fn cli(mut args: Vec<String>) -> Result<(), (i32, String)> {
         ["setup", ..] => {
             let mut rest: Vec<String> = args[1..].to_vec();
             let opt = |r: &mut Vec<String>, f: &str| take_opt(r, f).map_err(|e| use_err(&e));
-            let origin = opt(&mut rest, "--origin")?.ok_or_else(|| use_err("setup kräver --origin https://…"))?;
+            let origin = opt(&mut rest, "--origin")?.ok_or_else(|| use_err("setup needs --origin https://…"))?;
             let o = dashpost::setup::Opts {
                 origin,
                 user: opt(&mut rest, "--user")?.unwrap_or_else(|| "dashpost".into()),
@@ -540,7 +697,7 @@ fn cli(mut args: Vec<String>) -> Result<(), (i32, String)> {
             };
             let [out] = rest.as_slice() else { return Err(use_err("setup --origin URL [--user U] [--root-dir DIR] [--prefix DIR] <utkatalog>")) };
             let files = dashpost::setup::write(&o, Path::new(out)).map_err(e1)?;
-            println!("Skrev {} filer till {out}. Läs {out}/INSTALL.md och kör stegen där (kräver sudo).", files.len());
+            println!("Wrote {} files to {out}. Read {out}/INSTALL.md and run the steps there (needs sudo).", files.len());
             Ok(())
         }
         ["serve"] => {
@@ -551,29 +708,29 @@ fn cli(mut args: Vec<String>) -> Result<(), (i32, String)> {
             let mut rest: Vec<String> = args[1..].to_vec();
             let note = take_opt(&mut rest, "--note").map_err(|e| use_err(&e))?;
             let dry_run = take_flag(&mut rest, "--dry-run");
-            let by = take_opt(&mut rest, "--by").map_err(|e| use_err(&e))?.unwrap_or_else(|| "lokal".into());
-            let [name, src] = rest.as_slice() else { return Err(use_err("publish <namn> <katalog>")) };
+            let by = take_opt(&mut rest, "--by").map_err(|e| use_err(&e))?.unwrap_or_else(|| "local".into());
+            let [name, src] = rest.as_slice() else { return Err(use_err("publish <name> <dir>")) };
             if !cfg.root.is_dir() {
-                return Err((1, format!("{}: finns inte", cfg.root.display())));
+                return Err((1, format!("{}: does not exist", cfg.root.display())));
             }
             let how = Publish { kind: Kind::Full, dry_run, by: by.clone(), key: None, note };
             let (o, skipped) = st.publish_dir(name, Path::new(src), &how, now()).map_err(s)?;
             for f in skipped {
-                eprintln!("dashpost: hoppade över dold fil {f}");
+                eprintln!("dashpost: skipped hidden file {f}");
             }
             if !dry_run {
-                audit(&cfg.audit, json!({"ip": "lokal", "action": "publish", "dashboard": name, "by": by, "kind": "Full",
+                audit(&cfg.audit, json!({"ip": "local", "action": "publish", "dashboard": name, "by": by, "kind": "Full",
                     "version": o.version, "files": o.files, "bytes": o.bytes, "unchanged": o.unchanged, "status": 200}));
             }
-            let what = if o.dry_run { "Torrkörning ok" } else if o.unchanged { "Oförändrad" } else { "Publicerad" };
-            println!("{what}: {name}@{} ({} filer, {} byte){}", o.version, o.files, o.bytes,
-                if o.pruned.is_empty() { String::new() } else { format!(", gallrade {}", o.pruned.join(" ")) });
+            let what = if o.dry_run { "Dry run ok" } else if o.unchanged { "Unchanged" } else { "Published" };
+            println!("{what}: {name}@{} ({} files, {} bytes){}", o.version, o.files, o.bytes,
+                if o.pruned.is_empty() { String::new() } else { format!(", pruned {}", o.pruned.join(" ")) });
             Ok(())
         }
         ["migrate"] => {
             for (n, v) in st.migrate_all(now()).map_err(s)? {
                 println!("Migrerad: {n} → {n}@{v}");
-                audit(&cfg.audit, json!({"ip": "lokal", "action": "migrate", "dashboard": n, "version": v, "status": 200}));
+                audit(&cfg.audit, json!({"ip": "local", "action": "migrate", "dashboard": n, "version": v, "status": 200}));
             }
             Ok(())
         }
@@ -583,7 +740,7 @@ fn cli(mut args: Vec<String>) -> Result<(), (i32, String)> {
         }
         ["rollback", name, id] => {
             st.set_current(name, id).map_err(s)?;
-            audit(&cfg.audit, json!({"ip": "lokal", "action": "rollback", "dashboard": name, "version": id, "status": 200}));
+            audit(&cfg.audit, json!({"ip": "local", "action": "rollback", "dashboard": name, "version": id, "status": 200}));
             println!("Aktuell: {name}@{id}");
             Ok(())
         }
@@ -596,8 +753,8 @@ fn cli(mut args: Vec<String>) -> Result<(), (i32, String)> {
         ["regen"] => st.regen_list().map_err(s),
         ["key", "new", ..] => {
             let mut rest: Vec<String> = args[2..].to_vec();
-            let name = take_opt(&mut rest, "--name").map_err(|e| use_err(&e))?.ok_or_else(|| use_err("--name saknas"))?;
-            let scope = take_opt(&mut rest, "--scope").map_err(|e| use_err(&e))?.ok_or_else(|| use_err("--scope saknas"))?;
+            let name = take_opt(&mut rest, "--name").map_err(|e| use_err(&e))?.ok_or_else(|| use_err("--name is missing"))?;
+            let scope = take_opt(&mut rest, "--scope").map_err(|e| use_err(&e))?.ok_or_else(|| use_err("--scope is missing"))?;
             let mode = match take_opt(&mut rest, "--mode").map_err(|e| use_err(&e))?.as_deref() {
                 None | Some("data") => Mode::Data,
                 Some("full") => Mode::Full,
@@ -607,14 +764,14 @@ fn cli(mut args: Vec<String>) -> Result<(), (i32, String)> {
                 .parse().map_err(|_| use_err("--days: heltal"))?;
             let out = take_opt(&mut rest, "--out").map_err(|e| use_err(&e))?;
             if !rest.is_empty() {
-                return Err(use_err(&format!("okänt: {}", rest.join(" "))));
+                return Err(use_err(&format!("unknown: {}", rest.join(" "))));
             }
             let scopes = scope.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
             let mut keys = keys::load(&cfg.keys).map_err(e1)?;
             let mut rnd = |b: &mut [u8]| getrandom::getrandom(b).expect("slump");
             let (k, token) = keys::new_key(&name, scopes, mode, days, now(), &mut rnd).map_err(|e| use_err(&e))?;
             if keys.iter().any(|x| x.id == k.id) {
-                return Err((1, "id-krock, försök igen".into()));
+                return Err((1, "id collision, try again".into()));
             }
             if let Some(out) = &out {
                 use std::os::unix::fs::OpenOptionsExt;
@@ -624,13 +781,13 @@ fn cli(mut args: Vec<String>) -> Result<(), (i32, String)> {
             }
             keys.push(k.clone());
             keys::save(&cfg.keys, &keys).map_err(e1)?;
-            audit(&cfg.audit, json!({"ip": "lokal", "action": "key_new", "key": k.id, "by": k.name, "scopes": k.scopes,
+            audit(&cfg.audit, json!({"ip": "local", "action": "key_new", "key": k.id, "by": k.name, "scopes": k.scopes,
                 "mode": k.mode, "expires": iso(k.expires), "status": 200}));
-            eprintln!("Ny nyckel {} ({}), scope {}, läge {:?}, gäller till {}.", k.id, k.name, k.scopes.join(","), k.mode, iso(k.expires));
+            eprintln!("New key {} ({}), scope {}, mode {:?}, valid until {}.", k.id, k.name, k.scopes.join(","), k.mode, iso(k.expires));
             match out {
-                Some(o) => eprintln!("Nyckeln är skriven till {o} (600). Den visas inte igen."),
+                Some(o) => eprintln!("The key was written to {o} (600). It will not be shown again."),
                 None => {
-                    eprintln!("Nyckeln visas bara nu. Spara den direkt där den ska användas:");
+                    eprintln!("The key is shown only now. Store it right away where it will be used:");
                     println!("{token}");
                 }
             }
@@ -639,23 +796,23 @@ fn cli(mut args: Vec<String>) -> Result<(), (i32, String)> {
         ["key", "list"] => {
             let t = now();
             for k in keys::load(&cfg.keys).map_err(e1)? {
-                let state = if k.revoked.is_some() { "återkallad" } else if k.expires <= t { "utgången" } else { "aktiv" };
-                println!("{}  {:<10}  {:<24}  {:<5}  {:<30}  till {}", k.id, state, k.name,
+                let state = if k.revoked.is_some() { "revoked" } else if k.expires <= t { "expired" } else { "active" };
+                println!("{}  {:<10}  {:<24}  {:<5}  {:<30}  until {}", k.id, state, k.name,
                     format!("{:?}", k.mode).to_lowercase(), k.scopes.join(","), &iso(k.expires)[..10]);
             }
             Ok(())
         }
         ["key", "revoke", id] => {
             let mut keys = keys::load(&cfg.keys).map_err(e1)?;
-            let k = keys.iter_mut().find(|k| k.id == *id).ok_or_else(|| (1, format!("{id}: ingen sådan nyckel")))?;
+            let k = keys.iter_mut().find(|k| k.id == *id).ok_or_else(|| (1, format!("{id}: no such key")))?;
             k.revoked = Some(iso(now()));
             let name = k.name.clone();
             keys::save(&cfg.keys, &keys).map_err(e1)?;
-            audit(&cfg.audit, json!({"ip": "lokal", "action": "key_revoke", "key": id, "by": name, "status": 200}));
-            println!("Återkallad: {id} ({name}). Gäller direkt.");
+            audit(&cfg.audit, json!({"ip": "local", "action": "key_revoke", "key": id, "by": name, "status": 200}));
+            println!("Revoked: {id} ({name}). Effective immediately.");
             Ok(())
         }
-        _ => Err(use_err("okänt kommando")),
+        _ => Err(use_err("unknown command")),
     }
 }
 
