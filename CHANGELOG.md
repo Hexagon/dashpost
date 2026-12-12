@@ -6,6 +6,8 @@ GitHub release notes.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-12
+
 ### Changed
 
 - All messages, the login page, the runtime and the CLI are in English.
