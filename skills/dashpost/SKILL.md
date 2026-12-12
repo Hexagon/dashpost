@@ -1,6 +1,6 @@
 ---
 name: dashpost
-description: Publish, update, roll back or fetch dashboards on a dashpost server (versioned static dashboards behind login). Use whenever the user asks to publish, update or show something as a dashboard and DASHPOST_URL and DASHPOST_KEY (or DASHPOST_KEY_FILE) are set.
+description: Publish, update, roll back or fetch dashboards on a dashpost server (versioned static dashboards behind login). Use whenever the user asks to publish, update or show something as a dashboard, or mentions dashpost.
 ---
 
 # Publishing dashboards with dashpost
@@ -13,6 +13,12 @@ never by editing in place. The viewer's dashboard has a dropdown with all versio
 
 `DASHPOST_URL` is the API address (like `https://example.com/dashboard/_api/v1`) and `DASHPOST_KEY` the key.
 Never print, log, commit or send the key anywhere else.
+
+If they are not set (for example in the Claude app, which has no environment variables), look for a file
+`dashpost.env` in this skill's own directory (in the Claude app usually `/mnt/skills/user/dashpost/`). If it
+exists, start every shell command that uses the API with `set -a; . <that path>; set +a;`, since each command
+may run in a fresh shell. If neither exists, ask the user to set up a key as described on their dashpost
+site's API keys page; do not ask them to paste the key into the chat.
 
 ```sh
 curl -fsS -H @<(printf 'Authorization: Bearer %s\n' "$DASHPOST_KEY") \

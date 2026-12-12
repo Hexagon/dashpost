@@ -41,14 +41,40 @@
   <section id="new" hidden>
     <h2>Your new key</h2>
     <p class="warn">Copy it now: it is shown only once. Anyone with it can publish here.</p>
-    <h3>1. Give Claude the key</h3>
-    <p>In Claude Code on the web: the environment's settings → <b>Environment variables</b>. On your own machine: your
-    shell profile, or <code>.claude/settings.json</code> under <code>"env"</code>.</p>
-    <div class="copy"><pre id="env"></pre><button data-copy="env">Copy</button></div>
-    <h3>2. Install the dashpost skill</h3>
-    <p>In the environment's <b>Setup script</b> (so every session has it), or once in a terminal on your machine:</p>
-    <div class="copy"><pre id="skill"></pre><button data-copy="skill">Copy</button></div>
-    <h3>3. Ask Claude</h3>
+    <h3>1. Connect Claude</h3>
+    <p>Pick where Claude runs.</p>
+
+    <details open>
+      <summary><b>Claude Code on the web</b> (cloud sessions and scheduled tasks)</summary>
+      <p>In the environment's settings, under <b>Environment variables</b>:</p>
+      <div class="copy"><pre id="env"></pre><button data-copy="env">Copy</button></div>
+      <p>In the same settings, as the <b>Setup script</b>. It needs no key, because a setup script cannot see the
+      environment variables:</p>
+      <div class="copy"><pre id="skill"></pre><button data-copy="skill">Copy</button></div>
+      <p class="muted">If the environment's network is limited, also allow <code id="host1"></code>.</p>
+    </details>
+
+    <details>
+      <summary><b>Claude Code on your machine</b></summary>
+      <p>Put the two variables above in your shell profile, or in <code>~/.claude/settings.json</code> under
+      <code>"env"</code>. Then install the skill once, in a terminal:</p>
+      <div class="copy"><pre id="skill-local"></pre><button data-copy="skill-local">Copy</button></div>
+    </details>
+
+    <details>
+      <summary><b>The Claude app</b> (claude.ai, desktop and mobile)</summary>
+      <p>The app has no environment variables, so this skill carries the key in a file
+      (<code>dashpost.env</code>). Uploaded skills are private to your account, but treat the zip like the key
+      itself: prefer a <i>data only</i> key with a short lifetime, and revoke it here if the file leaks.</p>
+      <ol>
+        <li><button type="button" id="zip">Download dashpost-skill.zip</button></li>
+        <li>Settings → Capabilities: turn on <b>Code execution</b>, allow network egress, and add
+          <code id="host2"></code> to the allowed domains.</li>
+        <li>Settings → Capabilities → Skills: <b>Upload skill</b> and pick the zip.</li>
+      </ol>
+    </details>
+
+    <h3>2. Ask Claude</h3>
     <p>In any session or scheduled task, for example:</p>
     <div class="copy"><pre id="ask"></pre><button data-copy="ask">Copy</button></div>
   </section>

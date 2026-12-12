@@ -265,17 +265,20 @@ const MAX_CLIENT_BYTES: u64 = 1024 * 1024;
 
 /// `dashpost-push` är inbyggd. Andra namn läses från DASHPOST_CLIENTS_DIR: bara vanliga filer (inga symlänkar)
 /// med ett giltigt namn, högst 1 MB.
+///
+/// `dashpost-skill` kräver ingen nyckel: den är samma fil som i det öppna repot, och ett molnmiljöns setup-skript
+/// (som inte ser miljöns variabler) ska kunna hämta den med bara adressen.
 async fn client(State(app): St, UrlPath(name): UrlPath<String>, h: HeaderMap) -> Response {
+    if name == "dashpost-skill" {
+        let skill = dashpost::assets::get("skills/dashpost/SKILL.md").unwrap_or_default();
+        return ([(header::CONTENT_TYPE, "text/markdown; charset=utf-8")], skill.to_vec()).into_response();
+    }
     if let Err(r) = app.auth(&h, false, "client") {
         return r;
     }
     let sh = |body: Vec<u8>| ([(header::CONTENT_TYPE, "text/x-shellscript; charset=utf-8")], body).into_response();
     if name == "dashpost-push" {
         return sh(CLIENT.as_bytes().to_vec());
-    }
-    if name == "dashpost-skill" {
-        let skill = dashpost::assets::get("skills/dashpost/SKILL.md").unwrap_or_default();
-        return ([(header::CONTENT_TYPE, "text/markdown; charset=utf-8")], skill.to_vec()).into_response();
     }
     let missing = || err(StatusCode::NOT_FOUND, "not_found", "no such client");
     let Some(dir) = app.cfg.clients.as_ref().filter(|_| store::valid_name(&name)) else {

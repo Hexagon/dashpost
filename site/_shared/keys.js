@@ -62,12 +62,70 @@ async function load() {
   }
 }
 
+// A zip with stored (uncompressed) entries: enough for a skill upload, no library needed.
+const CRC = Array.from({ length: 256 }, (_, n) => {
+  for (let i = 0; i < 8; i++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1;
+  return n >>> 0;
+});
+function crc32(b) {
+  let c = 0xffffffff;
+  for (const x of b) c = CRC[(c ^ x) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+function zip(files) {
+  const enc = new TextEncoder();
+  const parts = [], central = [];
+  let off = 0;
+  for (const [name, text] of files) {
+    const n = enc.encode(name), d = enc.encode(text), crc = crc32(d);
+    const head = (sig, extra) => {
+      const h = new DataView(new ArrayBuffer(extra ? 46 : 30));
+      let i = 0;
+      const u32 = (v) => { h.setUint32(i, v, true); i += 4; };
+      const u16 = (v) => { h.setUint16(i, v, true); i += 2; };
+      u32(sig);
+      if (extra) u16(20);
+      u16(20); u16(0x0800); u16(0); u16(0); u16(0x21); u32(crc); u32(d.length); u32(d.length); u16(n.length); u16(0);
+      if (extra) { u16(0); u16(0); u16(0); u32(0); u32(off); }
+      return new Uint8Array(h.buffer);
+    };
+    const local = head(0x04034b50, false);
+    parts.push(local, n, d);
+    central.push(head(0x02014b50, true), n);
+    off += local.length + n.length + d.length;
+  }
+  const size = central.reduce((a, b) => a + b.length, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true);
+  end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+  end.setUint32(12, size, true); end.setUint32(16, off, true);
+  return new Blob([...parts, ...central, end.buffer], { type: "application/zip" });
+}
+
 function showNew(k) {
   const host = location.origin;
+  const install = `mkdir -p ~/.claude/skills/dashpost && curl -fsS \\\n` +
+    `  "${API}/client/dashpost-skill" -o ~/.claude/skills/dashpost/SKILL.md`;
   $("env").textContent = `DASHPOST_URL=${API}\nDASHPOST_KEY=${k.key}`;
-  $("skill").textContent =
-    `mkdir -p ~/.claude/skills/dashpost && curl -fsS -H "Authorization: Bearer $DASHPOST_KEY" \\\n` +
-    `  "$DASHPOST_URL/client/dashpost-skill" -o ~/.claude/skills/dashpost/SKILL.md`;
+  $("skill").textContent = install;
+  $("skill-local").textContent = install;
+  $("host1").textContent = location.host;
+  $("host2").textContent = location.host;
+  $("zip").onclick = async () => {
+    try {
+      const res = await fetch(`${API}/client/dashpost-skill`, { cache: "no-store" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = zip([
+        ["dashpost/SKILL.md", await res.text()],
+        ["dashpost/dashpost.env", `DASHPOST_URL=${API}\nDASHPOST_KEY=${k.key}\n`],
+      ]);
+      const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: "dashpost-skill.zip" });
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    } catch (e) {
+      alert(`Could not build the zip: ${e.message}`);
+    }
+  };
   $("ask").textContent = k.mode === "full"
     ? `Use the dashpost skill to publish a dashboard called "sales" on ${host} that shows <what you want>.`
     : `Use the dashpost skill to update the data of the "sales" dashboard on ${host} with <the new numbers>.`;

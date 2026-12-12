@@ -23,22 +23,28 @@ DASHPOST_KEY=dpk_…
 |---|---|
 | Claude Code on the web, cloud sessions and scheduled tasks | the environment's settings → **Environment variables**; also allow network access to your site's host |
 | Claude Code on your machine | your shell profile, or `"env"` in `~/.claude/settings.json` |
+| the Claude app (claude.ai, desktop, mobile) | no variables there: the key goes in the skill zip, see below |
 
 **2. The skill**
 
 The skill teaches Claude the whole job: get the client, check the key, create or download a dashboard, validate,
-publish, report the link, and what each error means. Your server hands out the version that matches it:
+publish, report the link, and what each error means. Your server hands out the version that matches it, without a
+key (it is the same file as in the repository):
 
 ```sh
-mkdir -p ~/.claude/skills/dashpost && curl -fsS -H "Authorization: Bearer $DASHPOST_KEY" \
-  "$DASHPOST_URL/client/dashpost-skill" -o ~/.claude/skills/dashpost/SKILL.md
+mkdir -p ~/.claude/skills/dashpost && curl -fsS \
+  "https://your.site/dashboard/_api/v1/client/dashpost-skill" -o ~/.claude/skills/dashpost/SKILL.md
 ```
 
-| Where Claude runs | Run it |
+| Where Claude runs | Do this |
 |---|---|
-| cloud environment | in the environment's **Setup script**, so every new session has the skill |
-| your machine | once, in a terminal |
+| cloud environment | put the command in the environment's **Setup script**, with your site's address written out: the setup script runs before the session and cannot see the environment variables |
+| your machine | run it once, in a terminal |
 | a repository's sessions | save the file as `.claude/skills/dashpost/SKILL.md` in the repository and commit it |
+| the Claude app | on the API keys page, **Download dashpost-skill.zip** (the skill plus a `dashpost.env` with the address and key), then Settings → Capabilities: turn on code execution, allow network egress to your site's host, and upload the zip under **Skills** |
+
+The zip holds the key. Uploaded skills are private to your account, but treat the file like the key: use a
+*data only* key with a short lifetime where you can, and revoke it if the file leaks.
 
 **3. Ask**
 

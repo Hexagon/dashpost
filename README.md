@@ -118,12 +118,16 @@ curl -fsS -H @<(printf 'Authorization: Bearer %s\n' "$DASHPOST_KEY") \
 
 [skills/dashpost/SKILL.md](skills/dashpost/SKILL.md) is a ready-made skill (Claude Code / Agent Skills format) that
 teaches an agent the workflow: fetch the client, create or `--get` a dashboard, `--check`, publish, roll back. The
-server serves it too, so a cloud environment's setup script can install it:
+server serves it too, without a key, so a cloud environment's setup script (which cannot see the environment's
+variables) can install it with the address written out:
 
 ```sh
-mkdir -p ~/.claude/skills/dashpost && curl -fsS -H "Authorization: Bearer $DASHPOST_KEY" \
-  "$DASHPOST_URL/client/dashpost-skill" -o ~/.claude/skills/dashpost/SKILL.md
+mkdir -p ~/.claude/skills/dashpost && curl -fsS \
+  "https://example.com/dashboard/_api/v1/client/dashpost-skill" -o ~/.claude/skills/dashpost/SKILL.md
 ```
+
+For the Claude app (claude.ai, no environment variables), the API keys page builds a skill zip with the key in a
+`dashpost.env` file, to upload under Settings → Capabilities → Skills.
 
 See [Claude and schedules](https://dashpost.56k.guru/use/agents/) for scheduled tasks.
 

@@ -6,6 +6,18 @@ GitHub release notes.
 
 ## [Unreleased]
 
+### Changed
+
+- `/client/dashpost-skill` no longer needs a key, so a cloud environment's setup script, which cannot see the
+  environment's variables, can install the skill. The instructions write the address out instead of using
+  `$DASHPOST_URL`, which was empty there and made the setup script fail.
+- The skill triggers on any dashboard request, and reads `dashpost.env` next to itself when the variables are unset.
+
+### Added
+
+- The API keys page has separate steps for Claude Code on the web, on your machine, and the Claude app, and builds
+  a `dashpost-skill.zip` (skill plus `dashpost.env` with the key) in the browser for upload to the Claude app.
+
 ## [0.2.0] - 2026-12-12
 
 ### Changed
