@@ -47,6 +47,8 @@ struct Config {
     audit: PathBuf,
     allow_file: PathBuf,
     secret_file: PathBuf,
+    /// Egna klientskript som delas ut på `/client/<namn>` (t.ex. omslag med sajtens adress), eller inga.
+    clients: Option<PathBuf>,
     lim: Limits,
 }
 
@@ -59,6 +61,7 @@ fn config() -> Config {
         audit: PathBuf::from(env("DASHPOST_AUDIT", &home().join(".local/state/dashpost/audit.log").to_string_lossy())),
         allow_file: PathBuf::from(env("DASHPOST_AUTH_ALLOW_FILE", &conf.join("dashpost-auth/allow").to_string_lossy())),
         secret_file: PathBuf::from(env("DASHPOST_AUTH_SECRET_FILE", &conf.join("dashpost-auth/secret").to_string_lossy())),
+        clients: Some(env("DASHPOST_CLIENTS_DIR", "")).filter(|d| !d.is_empty()).map(PathBuf::from),
         lim: Limits {
             keep: env("DASHPOST_KEEP", &d.keep.to_string()).parse().unwrap_or(d.keep),
             max_upload: mb("DASHPOST_MAX_UPLOAD_MB", 20),
@@ -222,11 +225,31 @@ async fn whoami(State(app): St, h: HeaderMap) -> Response {
     }
 }
 
-async fn client(State(app): St, h: HeaderMap) -> Response {
+/// Största egna klientskript som delas ut.
+const MAX_CLIENT_BYTES: u64 = 1024 * 1024;
+
+/// `dashpost-push` är inbyggd. Andra namn läses från DASHPOST_CLIENTS_DIR: bara vanliga filer (inga symlänkar)
+/// med ett giltigt namn, högst 1 MB.
+async fn client(State(app): St, UrlPath(name): UrlPath<String>, h: HeaderMap) -> Response {
     if let Err(r) = app.auth(&h, false, "client") {
         return r;
     }
-    ([(header::CONTENT_TYPE, "text/x-shellscript; charset=utf-8")], CLIENT).into_response()
+    let sh = |body: Vec<u8>| ([(header::CONTENT_TYPE, "text/x-shellscript; charset=utf-8")], body).into_response();
+    if name == "dashpost-push" {
+        return sh(CLIENT.as_bytes().to_vec());
+    }
+    let missing = || err(StatusCode::NOT_FOUND, "not_found", "ingen sådan klient");
+    let Some(dir) = app.cfg.clients.as_ref().filter(|_| store::valid_name(&name)) else {
+        return missing();
+    };
+    let path = dir.join(&name);
+    match std::fs::symlink_metadata(&path) {
+        Ok(m) if m.is_file() && m.len() <= MAX_CLIENT_BYTES => match std::fs::read(&path) {
+            Ok(b) => sh(b),
+            Err(_) => missing(),
+        },
+        _ => missing(),
+    }
 }
 
 async fn list(State(app): St, h: HeaderMap) -> Response {
@@ -421,7 +444,7 @@ async fn serve(cfg: Config) -> Result<(), String> {
     let router = Router::new()
         .route(&format!("{BASE}/health"), get(health))
         .route(&format!("{BASE}/whoami"), get(whoami))
-        .route(&format!("{BASE}/client/dashpost-push"), get(client))
+        .route(&format!("{BASE}/client/{{name}}"), get(client))
         .route(&format!("{BASE}/d"), get(list))
         .route(&format!("{BASE}/d/{{name}}/versions"), get(versions).post(publish))
         .route(&format!("{BASE}/d/{{name}}/versions/{{id}}/manifest"), get(manifest))

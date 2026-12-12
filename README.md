@@ -134,6 +134,7 @@ Advice:
 | `DASHPOST_KEYS` | `~/.config/dashpost/keys` | key hashes |
 | `DASHPOST_AUDIT` | `~/.local/state/dashpost/audit.log` | audit log |
 | `DASHPOST_KEEP` | `20` | versions kept per dashboard |
+| `DASHPOST_CLIENTS_DIR` | – | extra scripts served at `/client/<name>` (same auth), e.g. a wrapper with your URL preset |
 | `DASHPOST_MAX_UPLOAD_MB`, `_MAX_UNPACKED_MB`, `_MAX_DASHBOARD_MB`, `_MAX_TOTAL_MB`, `_MIN_FREE_MB` | 20, 50, 200, 1024, 2048 | limits and quotas |
 | `DASHPOST_AUTH_ORIGINS` | – (required) | site origin(s), comma separated |
 | `DASHPOST_AUTH_LISTEN` | `127.0.0.1:7790` | login service |
