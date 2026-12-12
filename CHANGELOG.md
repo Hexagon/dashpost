@@ -6,6 +6,8 @@ GitHub release notes.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-12
+
 ### Added
 
 - **Claude connector**: an MCP server at `/dashboard/_api/v1/mcp` (Streamable HTTP, JSON responses) with OAuth 2.1
