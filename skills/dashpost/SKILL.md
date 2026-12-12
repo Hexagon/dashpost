@@ -1,6 +1,6 @@
 ---
 name: dashpost
-description: Publish, update, roll back or fetch dashboards on a dashpost server (versioned static dashboards behind login). Use whenever the user asks to publish, update or show something as a dashboard and DASHPOST_URL and DASHPOST_KEY (or DASHPOST_KEY_FILE) are set.
+description: Publish, update, roll back or fetch dashboards on a dashpost server (versioned static dashboards behind login) with the dashpost-push client and a key. Use whenever the user asks to publish, update or show something as a dashpost dashboard and no dashpost connector (MCP tools such as publish_dashboard) is available.
 ---
 
 # Publishing dashboards with dashpost
@@ -9,14 +9,18 @@ A dashpost server hosts static dashboards (HTML, JS, CSS and data files) at `<si
 login. Every publish becomes an immutable version, so a mistake is fixed by publishing again or rolling back,
 never by editing in place. The viewer's dashboard has a dropdown with all versions.
 
+If dashpost tools from a connector (`publish_dashboard`, `get_dashboard`, …) are available, use those instead of
+this skill: they need no key or shell.
+
 ## 1. Get the client and check the key
 
-`DASHPOST_URL` is the API address (like `https://example.com/dashboard/_api/v1`) and `DASHPOST_KEY` the key.
-Never print, log, commit or send the key anywhere else.
+`DASHPOST_URL` is the API address (like `https://example.com/dashboard/_api/v1`) and `DASHPOST_KEY` the key
+(or a file named by `DASHPOST_KEY_FILE`). Never print, log, commit or send the key anywhere else. If they are not
+set, tell the user how to connect (the site's **API keys** page: a connector for the Claude apps, or a key as
+environment variables for cloud environments) instead of asking for the key in the chat.
 
 ```sh
-curl -fsS -H @<(printf 'Authorization: Bearer %s\n' "$DASHPOST_KEY") \
-  "$DASHPOST_URL/client/dashpost-push" -o /tmp/dashpost-push && chmod +x /tmp/dashpost-push
+curl -fsS "$DASHPOST_URL/client/dashpost-push" -o /tmp/dashpost-push && chmod +x /tmp/dashpost-push
 /tmp/dashpost-push --whoami   # name, scopes (which dashboards; * = all), mode (full|data), expiry
 /tmp/dashpost-push --list     # dashboards that exist and the key covers
 ```

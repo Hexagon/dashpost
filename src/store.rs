@@ -197,6 +197,16 @@ pub fn unpack(body: &[u8], dir: &Path, kind: Kind, lim: &Limits) -> Result<(), E
     Ok(())
 }
 
+/// Skriver filer (sökväg, innehåll) till `dir` med samma kontroller som en uppladdning (för MCP-verktygen).
+pub fn write_files(files: &[(String, Vec<u8>)], dir: &Path, kind: Kind, lim: &Limits) -> Result<(), Error> {
+    let mut w = Writer::new(dir, kind, lim);
+    for (path, data) in files {
+        w.count()?;
+        w.file(path, data.len() as u64, &mut &data[..])?;
+    }
+    Ok(())
+}
+
 /// Kopierar en lokal katalog till `dir` med samma kontroller som en uppladdning. Dolda filer (`.git` …) hoppas
 /// över; symlänkar och specialfiler stoppar publiceringen.
 pub fn import_dir(src: &Path, dir: &Path, lim: &Limits) -> Result<Vec<String>, Error> {
@@ -634,6 +644,11 @@ impl Store {
     /// Publicerar en uppladdning (tar/tar.gz).
     pub fn publish_upload(&self, name: &str, body: &[u8], how: &Publish, now: i64) -> Result<Outcome, Error> {
         self.publish_with(name, how, now, |dir| unpack(body, dir, how.kind, &self.lim))
+    }
+
+    /// Publicerar filer i minnet (sökväg, innehåll).
+    pub fn publish_files(&self, name: &str, files: &[(String, Vec<u8>)], how: &Publish, now: i64) -> Result<Outcome, Error> {
+        self.publish_with(name, how, now, |dir| write_files(files, dir, how.kind, &self.lim))
     }
 
     /// Publicerar en lokal katalog. Returnerar även överhoppade dolda filer.

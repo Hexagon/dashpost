@@ -7,8 +7,9 @@ people, scripts and AI agents publish them over a small HTTPS API with scoped ke
 immutable version, and every dashboard gets a version picker so you can look at, or roll back to, any earlier
 version.
 
-The intended flow: log in, create an API key on the **API keys** page, connect Claude once (two environment
-variables and a skill), then ask any Claude session or scheduled task to publish or update a dashboard.
+The intended flow: log in, add dashpost as a **connector** in Claude (claude.ai, Desktop, Cowork or Claude Code) and
+approve it on your site, then ask Claude to publish or update a dashboard. Where no one can log in (Claude Code cloud
+environments, CI, cron) a scoped key, a one-file client and a skill do the same job.
 
 **Documentation: <https://dashpost.56k.guru>** – separate guides for [using](https://dashpost.56k.guru/use/) and
 [running](https://dashpost.56k.guru/run/) dashpost.
@@ -21,6 +22,9 @@ variables and a skill), then ask any Claude session or scheduled task to publish
 - **Immutable versions** – `/dashboard/<name>@<YYYY-MM-DD-HHMMSS>/`; `/dashboard/<name>/` points to the current one.
   Atomic switch (rename), dedup with hard links, pruning (20 kept by default), pinning and rollback.
 - **Version picker** – `site/_shared/dash.js` adds a dropdown to every dashboard and a banner on old versions.
+- **Claude connector** – an MCP server at `/dashboard/_api/v1/mcp` with OAuth 2.1 (dynamic client registration,
+  PKCE). Connecting asks you to log in and choose what Claude may do; the result is an ordinary scoped key you can
+  revoke on the API keys page. Tools: list, get, publish, roll back, template.
 - **Publishing API** – `POST /dashboard/_api/v1/d/<name>/versions` with a tar(.gz) body; list, fetch and roll back
   versions. A one-file client, `bin/dashpost-push`, needs only bash, curl and tar.
 - **Scoped keys** – per publisher and purpose, limited to named dashboards (`sales`, `team-*`, `*`), with an
@@ -42,6 +46,7 @@ src/bin/dashpost.rs        store + API server (`dashpost serve`) and admin CLI (
 src/bin/dashpost-auth.rs   login service for nginx auth_request
 src/{store,keys,core}.rs   version store, API keys, login verification
 src/{oauth,setup}.rs       GitHub/Google login, `dashpost setup`
+src/mcp.rs                 the Claude connector: MCP tools and OAuth helpers
 web/                       login page (rootcard JS client vendored, MIT/Apache-2.0)
 site/                      shared runtime (_shared/dash.js, theme.css), the API keys page and the start page
 bin/dashpost-push          remote client (bash + curl + tar)
@@ -122,25 +127,34 @@ version needs a full key. Publishing identical content gives `"unchanged": true`
 are listed in the [API reference](https://dashpost.56k.guru/use/api/).
 
 With a `data` key the client sends only `dashboard.json` and `data/` (it asks the server for the key's mode), and
-everything else is taken from the current version. So the same directory works with both kinds of keys. An agent can fetch the client itself with its key:
+everything else is taken from the current version. So the same directory works with both kinds of keys. An agent can fetch the client itself (no key needed):
 
 ```sh
-curl -fsS -H @<(printf 'Authorization: Bearer %s\n' "$DASHPOST_KEY") \
-  "$DASHPOST_URL/client/dashpost-push" -o dashpost-push && chmod +x dashpost-push
+curl -fsS "$DASHPOST_URL/client/dashpost-push" -o dashpost-push && chmod +x dashpost-push
 ```
 
-### AI agents
+### Claude
 
+In the Claude apps and in Claude Code, add `https://example.com/dashboard/_api/v1/mcp` as a custom connector
+(claude.ai: Settings → Connectors → Add custom connector; Claude Code:
+`claude mcp add --transport http --scope user dashpost https://example.com/dashboard/_api/v1/mcp`). Claude opens your
+site, you log in and choose the mode, dashboards and lifetime, and it gets a key of its own. nginx must pass
+`/.well-known/oauth-*` to `dashpost serve` (the snippet from `dashpost setup` does). See
+[Connect Claude](https://dashpost.56k.guru/use/claude/).
+
+For Claude Code cloud environments and scheduled tasks, where no one can log in:
 [skills/dashpost/SKILL.md](skills/dashpost/SKILL.md) is a ready-made skill (Claude Code / Agent Skills format) that
 teaches an agent the workflow: fetch the client, create or `--get` a dashboard, `--check`, publish, roll back. The
-server serves it too, so a cloud environment's setup script can install it:
+server serves it without a key (setup scripts don't see the environment's variables), so a cloud environment's
+setup script can install it:
 
 ```sh
-mkdir -p ~/.claude/skills/dashpost && curl -fsS -H "Authorization: Bearer $DASHPOST_KEY" \
-  "$DASHPOST_URL/client/dashpost-skill" -o ~/.claude/skills/dashpost/SKILL.md
+mkdir -p ~/.claude/skills/dashpost && \
+  curl -fsS https://example.com/dashboard/_api/v1/client/dashpost-skill -o ~/.claude/skills/dashpost/SKILL.md
 ```
 
-See [Claude and schedules](https://dashpost.56k.guru/use/agents/) for scheduled tasks.
+The key goes in the environment's variables (`DASHPOST_URL`, `DASHPOST_KEY`). See
+[Cloud environments and schedules](https://dashpost.56k.guru/use/agents/).
 
 Advice:
 

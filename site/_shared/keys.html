@@ -11,14 +11,27 @@
 <body>
 <nav class="dash-bar"><a href="../">← Dashboards</a><a href="../_auth/logout">Log out</a></nav>
 <main class="dash-main keys">
-  <h1>API keys</h1>
-  <p class="muted">A key lets Claude (or any script) publish dashboards here. Create one, connect Claude once, and then
-  ask any session or scheduled task to publish.</p>
+  <h1>Connect Claude</h1>
+  <p class="muted">Connect Claude once, then ask it to publish or update dashboards here.</p>
+
+  <section id="connector" hidden>
+    <h2>Claude apps (claude.ai, Desktop, mobile, Cowork)</h2>
+    <p>Add dashpost as a custom connector: <b>Settings → Connectors → Add custom connector</b>, name it
+    <code>dashpost</code> and paste this address. Claude opens this site, you log in and choose what it may do, and
+    a key is created for it (listed below, revoke it any time). In Team and Enterprise plans an owner adds the
+    connector for the organization first.</p>
+    <div class="copy"><pre id="mcp-url"></pre><button data-copy="mcp-url">Copy</button></div>
+    <h3>Claude Code</h3>
+    <p>The same connector, in a terminal (then <code>/mcp</code> in Claude Code to log in):</p>
+    <div class="copy"><pre id="mcp-cli"></pre><button data-copy="mcp-cli">Copy</button></div>
+    <p>Then ask, for example: <i>Publish a dashpost dashboard called "sales" that shows &lt;what you want&gt;.</i></p>
+  </section>
 
   <section id="off" hidden><p>Creating keys on the web is turned off on this server. Ask its owner for a key.</p></section>
 
   <section id="create" hidden>
-    <h2>Create a key</h2>
+    <h2>Keys for scripts, cloud sessions and schedules</h2>
+    <p class="muted">Where no one can log in: Claude Code cloud environments and scheduled tasks, CI, cron.</p>
     <form id="form">
       <label>Name <input id="name" value="claude" pattern="[a-z0-9][a-z0-9-]{0,39}" required>
         <small>who or what uses it: a-z, 0-9, -</small></label>
@@ -42,11 +55,13 @@
     <h2>Your new key</h2>
     <p class="warn">Copy it now: it is shown only once. Anyone with it can publish here.</p>
     <h3>1. Give Claude the key</h3>
-    <p>In Claude Code on the web: the environment's settings → <b>Environment variables</b>. On your own machine: your
-    shell profile, or <code>.claude/settings.json</code> under <code>"env"</code>.</p>
+    <p>Claude Code on the web: the environment's settings → <b>Environment variables</b>, and allow network access to
+    <b id="host"></b>. On your own machine: your shell profile, or <code>~/.claude/settings.json</code> under
+    <code>"env"</code> (never a project's <code>.claude/settings.json</code>, which ends up in the repository).</p>
     <div class="copy"><pre id="env"></pre><button data-copy="env">Copy</button></div>
     <h3>2. Install the dashpost skill</h3>
-    <p>In the environment's <b>Setup script</b> (so every session has it), or once in a terminal on your machine:</p>
+    <p>In the environment's <b>Setup script</b> (so every session has it), or once in a terminal on your machine. It
+    needs no key: setup scripts don't see the environment variables.</p>
     <div class="copy"><pre id="skill"></pre><button data-copy="skill">Copy</button></div>
     <h3>3. Ask Claude</h3>
     <p>In any session or scheduled task, for example:</p>
@@ -55,6 +70,7 @@
 
   <section id="mine" hidden>
     <h2>Your keys</h2>
+    <p class="muted">Connectors appear here too, under the name of the app.</p>
     <p class="muted" id="who"></p>
     <table><thead><tr><th>Name</th><th>Id</th><th>May</th><th>Dashboards</th><th>Until</th><th></th></tr></thead>
       <tbody id="list"></tbody></table>

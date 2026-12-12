@@ -106,8 +106,9 @@ sudo -u {user} env DASHPOST_ROOT={root} DASHPOST_SITE_URL={origin}/dashboard DAS
 
 ```
 
-Then open {origin}/dashboard/, log in, and click **API keys**: create a key and follow the three steps on that page
-to connect Claude (or any script). Keys can also be made on the server:
+Then open {origin}/dashboard/, log in, and click **API keys**. That page shows how to connect Claude: in the Claude
+apps (claude.ai, Desktop, Cowork) as a custom connector with the address `{origin}/dashboard/_api/v1/mcp`, and with
+a key for scripts, cloud sessions and schedules. Keys can also be made on the server:
 `sudo -u {user} {prefix}/bin/dashpost key new --name my-agent --scope '*' --mode full --days 90`.
 
 Check:
@@ -115,6 +116,7 @@ Check:
 - `curl -s -o /dev/null -w '%{{http_code}}' {origin}/dashboard/_api/v1/health` gives 204.
 - {origin}/dashboard/ redirects to the login page, and after logging in shows "hello".
 - From anywhere: `DASHPOST_URL={origin}/dashboard/_api/v1 DASHPOST_KEY=… dashpost-push --whoami`.
+- `curl -s {origin}/.well-known/oauth-authorization-server` shows JSON (the Claude connector's login).
 
 ## Optional: log in with GitHub or Google
 

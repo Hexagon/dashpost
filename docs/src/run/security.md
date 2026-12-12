@@ -12,8 +12,11 @@ nav_order: 5
   rate limited per IP.
 - **Uploads cannot escape.** No path traversal, symlinks, hard links, devices or hidden files; an allowlist of file
   types; size limits, quotas and gzip-bomb protection. New versions appear atomically.
-- **No cross-site writes.** Writing requires a key in a header; browser requests (with an `Origin` header) are
-  refused, and the login cookie only allows reading.
+- **No cross-site writes.** Writing requires a key in a header; the login cookie only allows reading. The
+  publishing API refuses browser requests (with an `Origin` header); the connector accepts them, since it takes
+  only a key.
+- **The Claude connector** (MCP with OAuth) creates an ordinary scoped key only after the logged-in user approves
+  it on your site, with PKCE, exact redirect addresses and single-use codes; it never accepts the login cookie.
 - **Logins:** rootcard proofs are verified against the account's own log; GitHub and Google use OAuth with PKCE and
   single-use state bound to the browser.
 - **Strict headers** for dashboards: a Content Security Policy without external sources, `nosniff`,

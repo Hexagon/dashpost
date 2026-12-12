@@ -8,10 +8,11 @@ use axum::extract::{DefaultBodyLimit, Path as UrlPath, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use axum::Form;
 use axum::{Json, Router};
 use dashpost::keys::{self, AuthError, Key, Mode};
 use dashpost::store::{self, Error, Kind, Limits, Publish, Store};
-use dashpost::{core, iso, now};
+use dashpost::{core, iso, mcp, now};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -110,6 +111,32 @@ struct App {
     heavy: Arc<Semaphore>,
     /// Skrivningar till nyckelfilen från tjänsten görs en i taget.
     keys_lock: Mutex<()>,
+    /// Nyckel för OAuth-klient-id (härledd ur inloggningens hemlighet); None = connectorn kan inte loggas in med OAuth.
+    oauth: Option<Vec<u8>>,
+    /// Påbörjade godkännanden (id → begäran) och utfärdade koder (kod → beslut). Bara i minnet, korta tider.
+    pending: Mutex<HashMap<String, AuthReq>>,
+    codes: Mutex<HashMap<String, Grant>>,
+}
+
+/// En giltig auktoriseringsbegäran som väntar på inloggning och godkännande.
+#[derive(Clone)]
+struct AuthReq {
+    client_id: String,
+    client: mcp::Client,
+    redirect_uri: String,
+    challenge: String,
+    state: Option<String>,
+    expires: i64,
+}
+
+/// Ett godkännande som väntar på att koden byts mot en nyckel.
+struct Grant {
+    req: AuthReq,
+    account: String,
+    mode: Mode,
+    scopes: Vec<String>,
+    days: i64,
+    expires: i64,
 }
 
 enum Who {
@@ -263,12 +290,10 @@ async fn whoami(State(app): St, h: HeaderMap) -> Response {
 /// Största egna klientskript som delas ut.
 const MAX_CLIENT_BYTES: u64 = 1024 * 1024;
 
-/// `dashpost-push` är inbyggd. Andra namn läses från DASHPOST_CLIENTS_DIR: bara vanliga filer (inga symlänkar)
-/// med ett giltigt namn, högst 1 MB.
+/// Andra namn läses från DASHPOST_CLIENTS_DIR: bara vanliga filer (inga symlänkar) med ett giltigt namn, högst 1 MB.
+/// `dashpost-push` och `dashpost-skill` är inbyggda och offentliga (de innehåller inget hemligt, och en
+/// installationsskript i en molnmiljö har ingen nyckel). Andra namn kräver nyckel eller inloggning.
 async fn client(State(app): St, UrlPath(name): UrlPath<String>, h: HeaderMap) -> Response {
-    if let Err(r) = app.auth(&h, false, "client") {
-        return r;
-    }
     let sh = |body: Vec<u8>| ([(header::CONTENT_TYPE, "text/x-shellscript; charset=utf-8")], body).into_response();
     if name == "dashpost-push" {
         return sh(CLIENT.as_bytes().to_vec());
@@ -276,6 +301,9 @@ async fn client(State(app): St, UrlPath(name): UrlPath<String>, h: HeaderMap) ->
     if name == "dashpost-skill" {
         let skill = dashpost::assets::get("skills/dashpost/SKILL.md").unwrap_or_default();
         return ([(header::CONTENT_TYPE, "text/markdown; charset=utf-8")], skill.to_vec()).into_response();
+    }
+    if let Err(r) = app.auth(&h, false, "client") {
+        return r;
     }
     let missing = || err(StatusCode::NOT_FOUND, "not_found", "no such client");
     let Some(dir) = app.cfg.clients.as_ref().filter(|_| store::valid_name(&name)) else {
@@ -572,6 +600,522 @@ async fn set_current(State(app): St, h: HeaderMap, UrlPath(name): UrlPath<String
     }
 }
 
+// ---------------------------------------------------------------- Claude-connectorn: OAuth och MCP
+
+/// Hur länge en påbörjad inloggning och en kod gäller.
+const AUTH_REQ_TTL: i64 = 15 * 60;
+const CODE_TTL: i64 = 5 * 60;
+const MAX_PENDING: usize = 2000;
+/// Klientregistreringar per IP och timme.
+const MAX_REGISTER_PER_HOUR: usize = 30;
+
+fn rand_token() -> String {
+    let mut b = [0u8; 32];
+    getrandom::getrandom(&mut b).expect("random");
+    rootcard::encoding::base64url_encode(&b)
+}
+
+fn cors(mut r: Response) -> Response {
+    r.headers_mut().insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+    r.headers_mut().insert(header::ACCESS_CONTROL_EXPOSE_HEADERS, HeaderValue::from_static("WWW-Authenticate, Mcp-Session-Id"));
+    r
+}
+
+/// Svar på CORS-förfrågningar (för webbläsarbaserade MCP-klienter; inga kakor används på de här vägarna).
+async fn preflight() -> Response {
+    let mut r = cors(StatusCode::NO_CONTENT.into_response());
+    let hd = r.headers_mut();
+    hd.insert(header::ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static("GET, POST, DELETE, OPTIONS"));
+    hd.insert(
+        header::ACCESS_CONTROL_ALLOW_HEADERS,
+        HeaderValue::from_static("Authorization, Content-Type, Accept, Mcp-Protocol-Version, Mcp-Session-Id, Last-Event-ID"),
+    );
+    hd.insert(header::ACCESS_CONTROL_MAX_AGE, HeaderValue::from_static("86400"));
+    r
+}
+
+fn html_page(status: StatusCode, body: String) -> Response {
+    let mut r = (status, [(header::CONTENT_TYPE, "text/html; charset=utf-8")], body).into_response();
+    let hd = r.headers_mut();
+    hd.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    hd.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    hd.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    // Ingen form-action: webbläsare tillämpar den även på redirecten tillbaka till klienten.
+    hd.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"),
+    );
+    r
+}
+
+fn see_other(url: &str) -> Response {
+    let mut r = StatusCode::SEE_OTHER.into_response();
+    if let Ok(v) = HeaderValue::from_str(url) {
+        r.headers_mut().insert(header::LOCATION, v);
+    }
+    r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    r
+}
+
+fn oauth_err(status: StatusCode, code: &str, msg: &str) -> Response {
+    let mut r = cors((status, Json(json!({"error": code, "error_description": msg}))).into_response());
+    r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    r
+}
+
+impl App {
+    /// Sajtens origin för den här begäran: den i DASHPOST_ORIGINS som har begärans Host, annars den första.
+    fn site(&self, h: &HeaderMap) -> Option<String> {
+        let host = h.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
+        let o = &self.cfg.origins;
+        o.iter().find(|o| o.split_once("://").map(|(_, rest)| rest) == Some(host)).or(o.first()).cloned()
+    }
+
+    fn resource_metadata_url(&self, h: &HeaderMap) -> Option<String> {
+        self.oauth.as_ref()?;
+        Some(format!("{}/.well-known/oauth-protected-resource{BASE}/mcp", self.site(h)?))
+    }
+}
+
+async fn as_meta(State(app): St, h: HeaderMap) -> Response {
+    match (&app.oauth, app.site(&h)) {
+        (Some(_), Some(o)) => cors(Json(mcp::as_metadata(&o, BASE)).into_response()),
+        _ => cors(err(StatusCode::NOT_FOUND, "not_found", "OAuth is not set up on this server")),
+    }
+}
+
+async fn pr_meta(State(app): St, h: HeaderMap) -> Response {
+    match (&app.oauth, app.site(&h)) {
+        (Some(_), Some(o)) => cors(Json(mcp::resource_metadata(&o, BASE)).into_response()),
+        _ => cors(err(StatusCode::NOT_FOUND, "not_found", "OAuth is not set up on this server")),
+    }
+}
+
+async fn oauth_register(State(app): St, h: HeaderMap, body: Bytes) -> Response {
+    let Some(okey) = &app.oauth else {
+        return oauth_err(StatusCode::NOT_FOUND, "not_supported", "OAuth is not set up on this server");
+    };
+    if !app.rate(format!("reg:{}", ip(&h)), MAX_REGISTER_PER_HOUR, 3600, true) {
+        return oauth_err(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "too many registrations, wait a while");
+    }
+    let Ok(req) = serde_json::from_slice::<Value>(&body) else {
+        return oauth_err(StatusCode::BAD_REQUEST, "invalid_client_metadata", "expected a JSON object");
+    };
+    match mcp::register(okey, &req, now()) {
+        Ok((resp, c)) => {
+            audit(&app.cfg.audit, json!({"ip": ip(&h), "action": "oauth_register", "client": c.name,
+                "redirect_uris": c.redirect_uris, "status": 201}));
+            let mut r = cors((StatusCode::CREATED, Json(resp)).into_response());
+            r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            r
+        }
+        Err(e) => {
+            let code = if e.starts_with("redirect_uri") { "invalid_redirect_uri" } else { "invalid_client_metadata" };
+            oauth_err(StatusCode::BAD_REQUEST, code, &e)
+        }
+    }
+}
+
+fn login_redirect(req_id: &str) -> Response {
+    let next = format!("{BASE}/oauth/authorize?req={req_id}");
+    see_other(&format!("/dashboard/_auth/login?next={}", mcp::pct(&next)))
+}
+
+/// Början av inloggningen: kontrollera begäran, spara den, och visa godkännandet (eller logga in först).
+async fn oauth_authorize(State(app): St, h: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
+    let Some(okey) = &app.oauth else {
+        return html_page(StatusCode::NOT_FOUND, mcp::error_page("Connecting Claude is not set up on this server."));
+    };
+    let Some(site) = app.site(&h) else {
+        return html_page(StatusCode::NOT_FOUND, mcp::error_page("Connecting Claude is not set up on this server."));
+    };
+    let t = now();
+    let req_id = if let Some(id) = q.get("req") {
+        let mut p = app.pending.lock().unwrap_or_else(|e| e.into_inner());
+        p.retain(|_, r| r.expires > t);
+        if !p.contains_key(id) {
+            return html_page(StatusCode::BAD_REQUEST, mcp::error_page("This request has expired. Start connecting again from Claude."));
+        }
+        id.clone()
+    } else {
+        let client_id = q.get("client_id").map(String::as_str).unwrap_or("");
+        let Some(client) = mcp::parse_client(okey, client_id) else {
+            return html_page(StatusCode::BAD_REQUEST, mcp::error_page("Unknown client. Remove the connector in Claude and add it again."));
+        };
+        let redirect_uri = match q.get("redirect_uri") {
+            Some(u) => u.clone(),
+            None if client.redirect_uris.len() == 1 => client.redirect_uris[0].clone(),
+            None => return html_page(StatusCode::BAD_REQUEST, mcp::error_page("redirect_uri is missing.")),
+        };
+        if !client.redirect_uris.contains(&redirect_uri) {
+            return html_page(StatusCode::BAD_REQUEST, mcp::error_page("redirect_uri does not match the registered client."));
+        }
+        let state = q.get("state").cloned();
+        let back = |code: &str, desc: &str| {
+            let mut p = vec![("error", code), ("error_description", desc)];
+            if let Some(s) = &state {
+                p.push(("state", s));
+            }
+            see_other(&mcp::with_query(&redirect_uri, &p))
+        };
+        if q.get("response_type").map(String::as_str) != Some("code") {
+            return back("unsupported_response_type", "only response_type=code");
+        }
+        let challenge = q.get("code_challenge").cloned().unwrap_or_default();
+        if q.get("code_challenge_method").map(String::as_str) != Some("S256") || !mcp::valid_challenge(&challenge) {
+            return back("invalid_request", "PKCE with code_challenge_method=S256 is required");
+        }
+        let id = rand_token();
+        let mut p = app.pending.lock().unwrap_or_else(|e| e.into_inner());
+        p.retain(|_, r| r.expires > t);
+        if p.len() >= MAX_PENDING {
+            return html_page(StatusCode::SERVICE_UNAVAILABLE, mcp::error_page("Too many sign-ins at once. Try again in a few minutes."));
+        }
+        p.insert(id.clone(), AuthReq { client_id: client_id.into(), client, redirect_uri, challenge, state, expires: t + AUTH_REQ_TTL });
+        id
+    };
+    let Some(account) = app.session_account(&h) else {
+        return login_redirect(&req_id);
+    };
+    let req = app.pending.lock().unwrap_or_else(|e| e.into_inner()).get(&req_id).cloned();
+    match req {
+        Some(r) => html_page(StatusCode::OK, mcp::consent_page(&r.client, &r.redirect_uri, &account, &req_id, &site, None)),
+        None => html_page(StatusCode::BAD_REQUEST, mcp::error_page("This request has expired. Start connecting again from Claude.")),
+    }
+}
+
+/// Svaret från godkännandesidan.
+async fn oauth_decide(State(app): St, h: HeaderMap, Form(f): Form<HashMap<String, String>>) -> Response {
+    if app.oauth.is_none() {
+        return html_page(StatusCode::NOT_FOUND, mcp::error_page("Connecting Claude is not set up on this server."));
+    }
+    // Formuläret måste komma från sajten själv (skydd mot CSRF; webbläsare skickar alltid Origin på POST).
+    let origin = h.get(header::ORIGIN).and_then(|v| v.to_str().ok()).unwrap_or("");
+    if !app.cfg.origins.iter().any(|o| o == origin) {
+        return html_page(StatusCode::FORBIDDEN, mcp::error_page("The form must be sent from this site."));
+    }
+    let req_id = f.get("req").cloned().unwrap_or_default();
+    let Some(account) = app.session_account(&h) else {
+        return login_redirect(&req_id);
+    };
+    let t = now();
+    let req = {
+        let mut p = app.pending.lock().unwrap_or_else(|e| e.into_inner());
+        p.retain(|_, r| r.expires > t);
+        p.remove(&req_id)
+    };
+    let Some(req) = req else {
+        return html_page(StatusCode::BAD_REQUEST, mcp::error_page("This request has expired. Start connecting again from Claude."));
+    };
+    let back = |params: Vec<(&str, String)>| {
+        let mut p: Vec<(&str, &str)> = params.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        if let Some(s) = &req.state {
+            p.push(("state", s));
+        }
+        see_other(&mcp::with_query(&req.redirect_uri, &p))
+    };
+    if f.get("decision").map(String::as_str) != Some("allow") {
+        audit(&app.cfg.audit, json!({"ip": ip(&h), "action": "oauth_deny", "owner": account, "client": req.client.name, "status": 200}));
+        return back(vec![("error", "access_denied".into()), ("error_description", "the user declined".into())]);
+    }
+    let mode = match f.get("mode").map(String::as_str) {
+        Some("data") => Mode::Data,
+        _ => Mode::Full,
+    };
+    let scopes: Vec<String> =
+        f.get("scopes").map(String::as_str).unwrap_or("*").split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+    let days: i64 = f.get("days").and_then(|d| d.parse().ok()).unwrap_or(90);
+    let site = app.site(&h).unwrap_or_default();
+    let problem = if scopes.is_empty() || !scopes.iter().all(|s| keys::valid_scope(s)) {
+        Some("Dashboards: names, prefix-* or *, separated by commas.")
+    } else if !(1..=365).contains(&days) {
+        Some("Valid for: 1–365 days.")
+    } else {
+        None
+    };
+    if let Some(msg) = problem {
+        let page = mcp::consent_page(&req.client, &req.redirect_uri, &account, &req_id, &site, Some(msg));
+        app.pending.lock().unwrap_or_else(|e| e.into_inner()).insert(req_id, req);
+        return html_page(StatusCode::BAD_REQUEST, page);
+    }
+    let code = rand_token();
+    {
+        let mut c = app.codes.lock().unwrap_or_else(|e| e.into_inner());
+        c.retain(|_, g| g.expires > t);
+        if c.len() >= MAX_PENDING {
+            return html_page(StatusCode::SERVICE_UNAVAILABLE, mcp::error_page("Too many sign-ins at once. Try again in a few minutes."));
+        }
+        c.insert(code.clone(), Grant { req: req.clone(), account, mode, scopes, days, expires: t + CODE_TTL });
+    }
+    back(vec![("code", code), ("iss", site)])
+}
+
+/// Koden byts mot en vanlig dashpost-nyckel (ägd av kontot som godkände).
+async fn oauth_token(State(app): St, h: HeaderMap, Form(f): Form<HashMap<String, String>>) -> Response {
+    let Some(okey) = &app.oauth else {
+        return oauth_err(StatusCode::NOT_FOUND, "not_supported", "OAuth is not set up on this server");
+    };
+    let ipa = ip(&h);
+    if !app.rate(format!("fail:{ipa}"), MAX_FAILS, FAIL_WINDOW, false) {
+        return oauth_err(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "too many failed attempts, wait a while");
+    }
+    let fail = |status: StatusCode, code: &str, msg: &str| {
+        app.rate(format!("fail:{ipa}"), MAX_FAILS, FAIL_WINDOW, true);
+        oauth_err(status, code, msg)
+    };
+    if f.get("grant_type").map(String::as_str) != Some("authorization_code") {
+        return oauth_err(StatusCode::BAD_REQUEST, "unsupported_grant_type", "only authorization_code");
+    }
+    // Klienten: client_id i formuläret, eventuellt med hemlighet, eller HTTP Basic.
+    let basic = h
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Basic "))
+        .and_then(|b| {
+            let url: String = b.trim().chars().filter(|c| *c != '=').map(|c| match c { '+' => '-', '/' => '_', c => c }).collect();
+            rootcard::encoding::base64url_decode(&url).ok()
+        })
+        .and_then(|b| String::from_utf8(b).ok())
+        .and_then(|s| s.split_once(':').map(|(a, b)| (pct_decode(a), pct_decode(b))));
+    let client_id = f.get("client_id").cloned().or_else(|| basic.as_ref().map(|b| b.0.clone())).unwrap_or_default();
+    let secret = f.get("client_secret").cloned().or_else(|| basic.as_ref().map(|b| b.1.clone()));
+    let code = f.get("code").cloned().unwrap_or_default();
+    let grant = {
+        let t = now();
+        let mut c = app.codes.lock().unwrap_or_else(|e| e.into_inner());
+        c.retain(|_, g| g.expires > t);
+        c.remove(&code)
+    };
+    let Some(g) = grant else {
+        return fail(StatusCode::BAD_REQUEST, "invalid_grant", "unknown or expired code");
+    };
+    if g.req.client_id != client_id || mcp::parse_client(okey, &client_id).is_none() {
+        return fail(StatusCode::UNAUTHORIZED, "invalid_client", "the code was issued to another client");
+    }
+    if g.req.client.confidential {
+        let want = mcp::client_secret(okey, &client_id);
+        if !secret.is_some_and(|s| keys::ct_eq(s.as_bytes(), want.as_bytes())) {
+            return fail(StatusCode::UNAUTHORIZED, "invalid_client", "wrong client secret");
+        }
+    }
+    if f.get("redirect_uri").is_some_and(|u| *u != g.req.redirect_uri) {
+        return fail(StatusCode::BAD_REQUEST, "invalid_grant", "redirect_uri does not match");
+    }
+    if !mcp::pkce_ok(f.get("code_verifier").map(String::as_str).unwrap_or(""), &g.req.challenge) {
+        return fail(StatusCode::BAD_REQUEST, "invalid_grant", "PKCE verification failed");
+    }
+    let _guard = app.keys_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let mut all = match keys::load(&app.cfg.keys) {
+        Ok(k) => k,
+        Err(e) => {
+            eprintln!("dashpost: {e}");
+            return oauth_err(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "server error");
+        }
+    };
+    let t = now();
+    let active = all.iter().filter(|k| k.owner.as_deref() == Some(g.account.as_str()) && k.revoked.is_none() && k.expires > t).count();
+    if active >= MAX_WEB_KEYS {
+        return oauth_err(StatusCode::BAD_REQUEST, "invalid_grant", "too many active keys; revoke one on the API keys page");
+    }
+    let mut rnd = |b: &mut [u8]| getrandom::getrandom(b).expect("random");
+    let (mut k, token) = match keys::new_key(&mcp::key_name(&g.req.client.name), g.scopes.clone(), g.mode, g.days, t, &mut rnd) {
+        Ok(x) => x,
+        Err(e) => return oauth_err(StatusCode::BAD_REQUEST, "invalid_grant", &e),
+    };
+    if all.iter().any(|x| x.id == k.id) {
+        return oauth_err(StatusCode::SERVICE_UNAVAILABLE, "temporarily_unavailable", "try again");
+    }
+    k.owner = Some(g.account.clone());
+    all.push(k.clone());
+    if let Err(e) = keys::save(&app.cfg.keys, &all) {
+        eprintln!("dashpost: {e}");
+        return oauth_err(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "server error");
+    }
+    audit(&app.cfg.audit, json!({"ip": ipa, "action": "key_new", "via": "oauth", "client": g.req.client.name, "owner": g.account,
+        "key": k.id, "by": k.name, "scopes": k.scopes, "mode": k.mode, "expires": iso(k.expires), "status": 200}));
+    let mut r = cors(Json(json!({"access_token": token, "token_type": "Bearer", "expires_in": k.expires - t, "scope": "dashpost"})).into_response());
+    r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    r.headers_mut().insert(header::PRAGMA, HeaderValue::from_static("no-cache"));
+    r
+}
+
+/// Procentavkodning för HTTP Basic (RFC 6749 2.3.1).
+fn pct_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let Some(v) = s.get(i + 1..i + 3).and_then(|x| u8::from_str_radix(x, 16).ok())
+        {
+            out.push(v);
+            i += 3;
+            continue;
+        }
+        out.push(if b[i] == b'+' { b' ' } else { b[i] });
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// 401 som talar om var klienten loggar in (RFC 9728).
+fn mcp_unauthorized(app: &App, h: &HeaderMap, invalid: bool, msg: &str) -> Response {
+    let mut r = cors(err(StatusCode::UNAUTHORIZED, if invalid { "bad_key" } else { "key_required" }, msg));
+    let mut v = String::from("Bearer realm=\"dashpost\"");
+    if invalid {
+        v.push_str(", error=\"invalid_token\"");
+    }
+    if let Some(u) = app.resource_metadata_url(h) {
+        v.push_str(&format!(", resource_metadata=\"{u}\""));
+    }
+    if let Ok(hv) = HeaderValue::from_str(&v) {
+        r.headers_mut().insert(header::WWW_AUTHENTICATE, hv);
+    }
+    r
+}
+
+/// Bara POST används (inga SSE-strömmar, inga sessioner).
+async fn mcp_other() -> Response {
+    let mut r = cors(err(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed", "use POST"));
+    r.headers_mut().insert(header::ALLOW, HeaderValue::from_static("POST"));
+    r
+}
+
+async fn mcp_post(State(app): St, h: HeaderMap, body: Bytes) -> Response {
+    if !h.contains_key(header::AUTHORIZATION) {
+        return mcp_unauthorized(&app, &h, false, "connect with OAuth or send a key (Authorization: Bearer …)");
+    }
+    let key = match app.auth(&h, false, "mcp") {
+        Ok(Who::Key(k)) => k,
+        Ok(Who::Session) => return mcp_unauthorized(&app, &h, false, "a key is required"),
+        Err(r) if r.status() == StatusCode::UNAUTHORIZED => return mcp_unauthorized(&app, &h, true, "the key is invalid, expired or revoked"),
+        Err(r) => return cors(r),
+    };
+    let site = app.site(&h).unwrap_or_default();
+    let rpc_err = |id: Value, code: i64, msg: &str| json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": msg}});
+    let Ok(msg) = serde_json::from_slice::<Value>(&body) else {
+        return cors((StatusCode::BAD_REQUEST, Json(rpc_err(Value::Null, -32700, "parse error"))).into_response());
+    };
+    let (batch, msgs) = match msg {
+        Value::Array(a) => (true, a),
+        m => (false, vec![m]),
+    };
+    let mut out = Vec::new();
+    for m in msgs {
+        let Some(method) = m.get("method").and_then(Value::as_str) else { continue };
+        let Some(id) = m.get("id").cloned() else { continue }; // notis
+        let params = m.get("params").cloned().unwrap_or(Value::Null);
+        out.push(match mcp_dispatch(&app, &key, &site, &h, method, &params).await {
+            Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
+            Err((code, msg)) => rpc_err(id, code, &msg),
+        });
+    }
+    if out.is_empty() {
+        return cors(StatusCode::ACCEPTED.into_response());
+    }
+    let v = if batch { Value::Array(out) } else { out.pop().unwrap_or(Value::Null) };
+    cors(Json(v).into_response())
+}
+
+async fn mcp_dispatch(app: &Arc<App>, key: &Key, site: &str, h: &HeaderMap, method: &str, params: &Value) -> Result<Value, (i64, String)> {
+    match method {
+        "initialize" => Ok(json!({
+            "protocolVersion": mcp::protocol_version(params.get("protocolVersion").and_then(Value::as_str)),
+            "capabilities": {"tools": {"listChanged": false}},
+            "serverInfo": {"name": "dashpost", "title": "dashpost", "version": env!("CARGO_PKG_VERSION")},
+            "instructions": mcp::INSTRUCTIONS,
+        })),
+        "ping" => Ok(json!({})),
+        "tools/list" => Ok(json!({"tools": mcp::tools()})),
+        "tools/call" => {
+            let name = params.get("name").and_then(Value::as_str).ok_or((-32602, "name is missing".to_string()))?;
+            let empty = serde_json::Map::new();
+            let args = params.get("arguments").and_then(Value::as_object).unwrap_or(&empty).clone();
+            let r = match name {
+                "whoami" | "list_dashboards" | "get_dashboard" | "list_versions" | "dashboard_template" | "publish_dashboard"
+                | "rollback_dashboard" => run_tool(app.clone(), key.clone(), site.to_string(), ip(h), name.to_string(), args).await,
+                _ => return Err((-32602, format!("unknown tool {name:?}"))),
+            };
+            Ok(match r {
+                Ok(v) => json!({"content": [{"type": "text", "text": serde_json::to_string_pretty(&v).unwrap_or_default()}]}),
+                Err(mcp::ToolError(e)) => json!({"content": [{"type": "text", "text": e}], "isError": true}),
+            })
+        }
+        _ => Err((-32601, format!("method not found: {method}"))),
+    }
+}
+
+async fn run_tool(app: Arc<App>, key: Key, site: String, ipa: String, name: String, args: serde_json::Map<String, Value>) -> Result<Value, mcp::ToolError> {
+    use mcp::ToolError;
+    let heavy = matches!(name.as_str(), "get_dashboard" | "publish_dashboard");
+    let _permit = if heavy {
+        Some(app.heavy.clone().try_acquire_owned().map_err(|_| ToolError("busy, try again in a moment".into()))?)
+    } else {
+        None
+    };
+    if name == "publish_dashboard" && !mcp::arg_bool(&args, "dry_run")?
+        && !app.rate(format!("pub:{}", key.id), MAX_PUBLISH_PER_HOUR, 3600, true) {
+            return Err(ToolError("too many publishes in the last hour; try again later".into()));
+        }
+    let app2 = app.clone();
+    let r = tokio::task::spawn_blocking(move || -> Result<Value, ToolError> {
+        let st = &app2.store;
+        match name.as_str() {
+            "whoami" => Ok(mcp::whoami(&key, &site)),
+            "list_dashboards" => mcp::list_dashboards(st, &key, &site),
+            "get_dashboard" => {
+                let n = mcp::req_str(&args, "name")?;
+                mcp::get_dashboard(st, &key, n, mcp::opt_str(&args, "version")?.unwrap_or("current"), &site)
+            }
+            "list_versions" => mcp::list_versions(st, &key, mcp::req_str(&args, "name")?),
+            "dashboard_template" => mcp::template(mcp::req_str(&args, "name")?, mcp::opt_str(&args, "title")?, &dashpost::date(now())),
+            "publish_dashboard" => {
+                let n = mcp::scoped(&key, mcp::req_str(&args, "name")?)?.to_string();
+                let files = mcp::decode_files(&args)?;
+                let dry_run = mcp::arg_bool(&args, "dry_run")?;
+                let kind = mcp::publish_kind(&key, mcp::arg_bool(&args, "keep_other_files")?);
+                let how = mcp::publish_how(&key, kind, dry_run, mcp::opt_str(&args, "note")?)?;
+                let size: usize = files.iter().map(|f| f.1.len()).sum();
+                let r = st.publish_files(&n, &files, &how, now());
+                let mut log = json!({"ip": ipa, "action": "publish", "via": "mcp", "dashboard": n, "key": key.id, "by": key.name,
+                    "mode": key.mode, "kind": format!("{kind:?}"), "upload_bytes": size});
+                match &r {
+                    Ok(o) => {
+                        log["status"] = 200.into();
+                        log["version"] = o.version.clone().into();
+                        log["unchanged"] = o.unchanged.into();
+                    }
+                    Err(e) => {
+                        log["status"] = store_err(e).status().as_u16().into();
+                        log["error"] = e.to_string().chars().take(300).collect::<String>().into();
+                    }
+                }
+                if !dry_run {
+                    audit(&app2.cfg.audit, log);
+                }
+                let o = r?;
+                Ok(json!({"ok": true, "dashboard": n, "version": o.version, "unchanged": o.unchanged, "dry_run": o.dry_run,
+                    "files": o.files, "bytes": o.bytes,
+                    "url": format!("{site}/dashboard/{n}/"), "version_url": format!("{site}/dashboard/{n}@{}/", o.version)}))
+            }
+            "rollback_dashboard" => {
+                let n = mcp::scoped(&key, mcp::req_str(&args, "name")?)?.to_string();
+                let v = mcp::req_str(&args, "version")?.to_string();
+                let r = st.set_current(&n, &v);
+                let status = match &r { Ok(()) => 200, Err(e) => store_err(e).status().as_u16() };
+                audit(&app2.cfg.audit, json!({"ip": ipa, "action": "rollback", "via": "mcp", "dashboard": n, "version": v,
+                    "key": key.id, "by": key.name, "status": status}));
+                r?;
+                Ok(json!({"ok": true, "dashboard": n, "current": v, "url": format!("{site}/dashboard/{n}/")}))
+            }
+            _ => Err(ToolError("unknown tool".into())),
+        }
+    })
+    .await;
+    r.unwrap_or_else(|_| Err(ToolError("server error".into())))
+}
+
 async fn serve(cfg: Config) -> Result<(), String> {
     let listen = env("DASHPOST_LISTEN", "127.0.0.1:7791");
     let addr: SocketAddr = listen.parse().map_err(|_| format!("DASHPOST_LISTEN: {listen}"))?;
@@ -586,6 +1130,11 @@ async fn serve(cfg: Config) -> Result<(), String> {
         eprintln!("dashpost: no dashpost-auth secret ({}), reading with a browser session is off", cfg.secret_file.display());
     }
     let max_upload = cfg.lim.max_upload as usize;
+    // OAuth för Claude-connectorn kräver inloggningen (hemligheten), sajtens origin och att nycklar får skapas på webben.
+    let oauth = session_secret.as_deref().filter(|_| cfg.self_service && !cfg.origins.is_empty()).map(mcp::oauth_key);
+    if oauth.is_none() {
+        eprintln!("dashpost: OAuth for the Claude connector is off (needs the dashpost-auth secret, DASHPOST_ORIGINS and self-service)");
+    }
     eprintln!("dashpost: listening on {listen}, store {}, keys {}", cfg.root.display(), cfg.keys.display());
     let app = Arc::new(App {
         store: Store::new(cfg.root.clone(), cfg.lim.clone()),
@@ -594,6 +1143,9 @@ async fn serve(cfg: Config) -> Result<(), String> {
         limiter: Mutex::new(HashMap::new()),
         heavy: Arc::new(Semaphore::new(2)),
         keys_lock: Mutex::new(()),
+        oauth,
+        pending: Mutex::new(HashMap::new()),
+        codes: Mutex::new(HashMap::new()),
     });
     let router = Router::new()
         .route(&format!("{BASE}/health"), get(health))
@@ -606,6 +1158,14 @@ async fn serve(cfg: Config) -> Result<(), String> {
         .route(&format!("{BASE}/d/{{name}}/versions/{{id}}/manifest"), get(manifest))
         .route(&format!("{BASE}/d/{{name}}/versions/{{id}}/archive"), get(archive))
         .route(&format!("{BASE}/d/{{name}}/current"), post(set_current))
+        .route(&format!("{BASE}/mcp"), post(mcp_post).get(mcp_other).delete(mcp_other).options(preflight))
+        .route(&format!("{BASE}/oauth/register"), post(oauth_register).options(preflight))
+        .route(&format!("{BASE}/oauth/authorize"), get(oauth_authorize).post(oauth_decide))
+        .route(&format!("{BASE}/oauth/token"), post(oauth_token).options(preflight))
+        .route("/.well-known/oauth-authorization-server", get(as_meta).options(preflight))
+        .route("/.well-known/oauth-authorization-server/{*rest}", get(as_meta).options(preflight))
+        .route("/.well-known/oauth-protected-resource", get(pr_meta).options(preflight))
+        .route("/.well-known/oauth-protected-resource/{*rest}", get(pr_meta).options(preflight))
         .layer(DefaultBodyLimit::max(max_upload))
         .with_state(app);
     let listener = tokio::net::TcpListener::bind(addr).await.map_err(|e| format!("{listen}: {e}"))?;

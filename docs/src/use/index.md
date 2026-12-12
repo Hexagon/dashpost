@@ -6,7 +6,14 @@ nav_order: 1
 This part is for people who **publish**, by hand or through Claude. You need an account on the server's
 allowlist; ask whoever runs it.
 
+## Connect Claude
+
+In the Claude apps (claude.ai, Desktop, Cowork) and Claude Code, add dashpost as a connector: see
+[Connect Claude](/use/claude/). You log in when you connect; no key to copy.
+
 ## Get a key
+
+For scripts, CI and Claude Code cloud environments, which need a key:
 
 1. Open `https://your.site/dashboard/` and log in (rootcard, or GitHub/Google if the server offers them).
    If the login page says your account has no access yet, it shows your **account id**: send it to the owner.
@@ -20,7 +27,8 @@ You can see and revoke your keys on the same page at any time; a revoked key sto
 
 Then:
 
-- [Connect Claude and use it on a schedule](/use/agents/)
+- [Connect Claude as a connector](/use/claude/)
+- [Cloud environments and schedules](/use/agents/)
 - [Publish from the command line](/use/publishing/)
 - [Write a dashboard by hand](/use/dashboards/)
 - [Versions and rollback](/use/versions/)

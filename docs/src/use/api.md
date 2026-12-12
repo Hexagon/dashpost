@@ -2,7 +2,7 @@
 title: API reference
 nav_title: API
 parent: Using dashpost
-nav_order: 5
+nav_order: 6
 ---
 
 `dashpost-push` covers everything below, so you only need this to write your own client. The API lives at
@@ -14,8 +14,8 @@ nav_order: 5
 |---|---|---|
 | `GET /health` | nothing | `204`, for monitoring |
 | `GET /whoami` | key | `{"id", "name", "scopes", "mode", "expires"}` |
-| `GET /client/dashpost-push` | key or login | the client script |
-| `GET /client/dashpost-skill` | key or login | the agent skill (`SKILL.md`) that matches this server |
+| `GET /client/dashpost-push` | nothing | the client script |
+| `GET /client/dashpost-skill` | nothing | the agent skill (`SKILL.md`) that matches this server |
 | `GET /client/<name>` | key or login | an extra script from the server's `DASHPOST_CLIENTS_DIR`, if any |
 | `GET /d` | key or login | the dashboards the key covers, as a JSON array of names |
 | `GET /d/<name>/versions` | key (scope) or login | the version list, newest first |
@@ -23,6 +23,13 @@ nav_order: 5
 | `GET /d/<name>/versions/<version>/archive` | key (scope) or login | that version as `tar.gz` |
 | `POST /d/<name>/versions` | key (scope) | publish a new version |
 | `POST /d/<name>/current` | key (scope) | `{"version": "…"}`: make that version current (rollback or forward) |
+
+| `POST /mcp` | key | the [Claude connector](/use/claude/) (MCP, Streamable HTTP, JSON responses only) |
+| `/oauth/register`, `/oauth/authorize`, `/oauth/token` | – | OAuth 2.1 for the connector: dynamic client registration, login and consent, PKCE (S256) |
+
+The OAuth metadata is at `https://your.site/.well-known/oauth-authorization-server` and
+`https://your.site/.well-known/oauth-protected-resource/dashboard/_api/v1/mcp`. The access token it hands out is an
+ordinary key, so `/mcp` also accepts any key you create yourself.
 
 `<version>` is a version id such as `2026-12-12-140545`, or `current`.
 

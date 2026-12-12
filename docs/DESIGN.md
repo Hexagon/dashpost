@@ -92,8 +92,8 @@ framför med TLS (`deploy/nginx-dashpost.conf`).
 |---|---|---|
 | `GET /health` | ingen | 204 (för övervakning, avslöjar inget) |
 | `GET /whoami` | nyckel | nyckelns id, namn, scope, läge och utgång |
-| `GET /client/dashpost-push` | nyckel eller session | klientskriptet |
-| `GET /client/dashpost-skill` | nyckel eller session | agentskillet (`skills/dashpost/SKILL.md`, inbyggt i binären) |
+| `GET /client/dashpost-push` | ingen | klientskriptet (inget hemligt i det) |
+| `GET /client/dashpost-skill` | ingen | agentskillet (`skills/dashpost/SKILL.md`, inbyggt i binären). Öppet eftersom installationsskript i molnmiljöer inte ser miljöns variabler. |
 | `GET /client/<namn>` | nyckel eller session | extra skript från `DASHPOST_CLIENTS_DIR` |
 | `GET, POST /keys`, `POST /keys/<id>/revoke` | **bara session** | egna nycklar på webben (se nedan) |
 | `GET /d` | nyckel eller session | dashboards som nyckeln får se |
@@ -102,6 +102,8 @@ framför med TLS (`deploy/nginx-dashpost.conf`).
 | `GET /d/<namn>/versions/<version\|current>/archive` | nyckel (scope) eller session | versionen som tar.gz |
 | `POST /d/<namn>/versions` | **bara nyckel** (scope) | publicera: kroppen är tar eller tar.gz. `?dry_run=1` validerar bara, `?overlay=1` lägger filerna ovanpå aktuell version. Valfri anteckning i huvudet `X-Dash-Note` (UTF-8, högst 200 tecken). |
 | `POST /d/<namn>/current` | **bara nyckel** (scope) | `{"version": "…"}`: rollback eller framåt |
+| `POST /mcp` | **bara nyckel** | Claude-connectorn (MCP), se nedan |
+| `POST /oauth/register`, `GET/POST /oauth/authorize`, `POST /oauth/token` | se nedan | OAuth för connectorn |
 
 Svar på publicering:
 
@@ -222,6 +224,8 @@ en läckt **full** nyckel eller en lurad agent) skulle i en inloggad användares
   - En egen miljö för rutinen, med så snäv nättillåtelse som möjligt.
   - Läs granskningsloggen då och då.
   - Återkalla direkt vid misstanke.
+- Installationsskriptet i en molnmiljö ser **inte** miljöns variabler. Därför är `/client/dashpost-skill` och
+  `/client/dashpost-push` öppna, och skillet installeras med en fast adress utan nyckel.
 - Värsta fallet med en läckt datanyckel: fel siffror i en dashboard tills någon gör rollback. Ingen kod körs.
 
 ## Säkerhetsgranskning 2026-12-12 (före första release)
@@ -271,3 +275,47 @@ Bibliotek läggs lokalt (CSP:n blockerar externa källor). SVG och JS kan bara l
 - Risken från fynd 1 (full nyckel ⇒ JS på sajtens origin) gäller alla som får skapa full-nycklar. Den som står i
   allowlistan räknas därför som betrodd att publicera kod. Stäng av med `DASHPOST_SELF_SERVICE=0` om det inte
   stämmer.
+
+## Claude-connectorn: MCP och OAuth (2026-12-12)
+
+Vanliga Claude (claude.ai, Desktop, mobil, Cowork) har varken skal med miljövariabler eller filsystem för skills,
+och nyckeln får inte klistras in i en prompt. Därför är dashpost en egen MCP-server med OAuth, som Claude lägger
+till som "custom connector". Samma connector fungerar i Claude Code (`claude mcp add --transport http …`).
+
+- **MCP** (`POST /dashboard/_api/v1/mcp`, `src/mcp.rs`): Streamable HTTP utan sessioner och utan SSE. Varje POST är
+  ett JSON-RPC-meddelande (eller en batch) och får ett JSON-svar; notiser ger 202. GET/DELETE ger 405. Metoder:
+  `initialize`, `ping`, `tools/list`, `tools/call`. Verktygen (`whoami`, `list_dashboards`, `get_dashboard`,
+  `list_versions`, `dashboard_template`, `publish_dashboard`, `rollback_dashboard`) går genom samma lager och
+  kontroller som API:t: scope och läge, `Store::publish_files` (samma `Writer` som tar-uppackningen), rate limit per
+  nyckel, `heavy`-semaforen och granskningsloggen (`"via": "mcp"`). Fel i verktygen blir `isError`, inte
+  protokollfel.
+- **Behörighet:** bara `Authorization: Bearer <nyckel>`; sessionskakan godtas aldrig här. Utan eller med fel nyckel
+  svarar tjänsten 401 med `WWW-Authenticate: Bearer resource_metadata="…"` (RFC 9728), så att klienten hittar
+  inloggningen. `Origin` nekas inte (till skillnad från resten av API:t): utan kakor finns ingen CSRF, och
+  webbläsarbaserade MCP-klienter ska fungera. CORS `*` på `/mcp`, `/oauth/register`, `/oauth/token` och metadata.
+- **OAuth 2.1:** utfärdaren är sajtens origin, så metadata ligger i roten: `/.well-known/oauth-authorization-server`
+  (RFC 8414) och `/.well-known/oauth-protected-resource[/dashboard/_api/v1/mcp]`. nginx-mallen skickar dem till
+  `dashpost serve`. Bara `authorization_code` med PKCE S256.
+  - **Registrering** (RFC 7591) sparar inget: klient-id:t är `dpc_<base64url(JSON med namn, redirect_uris,
+    om klienten har hemlighet)>.<HMAC>` med en nyckel härledd ur dashpost-auths hemlighet. En eventuell
+    klienthemlighet är en HMAC av id:t. redirect_uri måste vara https, eller http mot localhost/127.0.0.1/[::1]
+    (Claude Code), utan fragment och utan `user@`. Högst 30 registreringar per IP och timme.
+  - **Godkännande:** `/oauth/authorize` kontrollerar klient, redirect_uri (exakt), `response_type=code` och PKCE
+    innan något visas; fel klient eller redirect_uri ger en felsida, aldrig en redirect. Begäran sparas i minnet
+    (15 min, högst 2000) under ett slumpat id, och inloggningen får `next=/dashboard/_api/v1/oauth/authorize?req=<id>`
+    (så går `next` igenom `safe_next` och tappar inga parametrar). Sidan visar klientens namn och värden den
+    skickar tillbaka till, kontot, och val av läge, scope och livslängd. Svaret kräver session och att `Origin`
+    är sajtens (CSRF). Sidan har `frame-ancestors 'none'` och `X-Frame-Options: DENY` (clickjacking), men ingen
+    `form-action`, eftersom webbläsare tillämpar den även på redirecten tillbaka till klienten.
+  - **Koden** (32 slumpbyte) gäller 5 minuter och bara en gång, även om bytet misslyckas. Bytet kräver samma
+    klient-id, rätt hemlighet för klienter med hemlighet, samma redirect_uri om den skickas, och PKCE.
+    Misslyckade byten räknas i samma spärr per IP som fel nycklar.
+  - **Åtkomsttoken är en vanlig nyckel** (`owner` = kontot, namn efter klienten, t.ex. `claude`), med det läge,
+    scope och den livslängd man valde. Den syns och återkallas på API keys-sidan och räknas mot taket på 20 aktiva
+    nycklar. Ingen refresh-token: när nyckeln går ut eller återkallas ber Claude om en ny inloggning.
+- **Avstängt** om dashpost-auths hemlighet, `DASHPOST_ORIGINS` eller självbetjäningen saknas
+  (`DASHPOST_SELF_SERVICE=0`): då svarar metadata och OAuth 404, och `/mcp` godtar bara nycklar man skapat själv.
+- **Risker:** samma som för egna nycklar på webben (en full nyckel kan publicera JS på sajtens origin). Nytt är att
+  en annan sajt kan starta ett godkännande mot en egen redirect_uri; den inloggade måste då själv klicka **Allow**
+  på en sida som visar klientens namn och värd. Det är OAuths vanliga risk och skälet till att värden visas.
+  Claude-apparna anropar från Anthropics servrar, så nyckeln passerar dem; den sparas där som connectorns token.

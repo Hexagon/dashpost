@@ -9,11 +9,11 @@ login, and lets **Claude** – or any script – publish them.
 
 ## From zero to a dashboard Claude keeps up to date
 
-1. **Log in** at `https://your.site/dashboard/`.
-2. Click **API keys** and **create a key**.
-3. **Connect Claude** once: the page gives you two lines for the environment variables and one command that
-   installs the dashpost skill.
-4. **Ask** any Claude session or scheduled task: *"Publish a dashboard called sales that shows last month's
+1. **Log in** at `https://your.site/dashboard/` and click **API keys**.
+2. **Connect Claude** once: in the Claude apps, add `https://your.site/dashboard/_api/v1/mcp` as a custom
+   connector and log in when asked ([details](/use/claude/)). For Claude Code cloud environments and scripts,
+   create a key on the same page instead.
+3. **Ask** Claude: *"Publish a dashboard called sales that shows last month's
    sales per region"* – or *"every Monday, update the sales dashboard with last week's numbers"*.
 
 Every publish is kept as a version with its own address, and every dashboard has a dropdown to go back in time.

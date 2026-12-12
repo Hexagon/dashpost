@@ -6,7 +6,34 @@ GitHub release notes.
 
 ## [Unreleased]
 
+### Added
+
+- **Claude connector**: an MCP server at `/dashboard/_api/v1/mcp` (Streamable HTTP, JSON responses) with OAuth 2.1
+  (dynamic client registration, PKCE S256). Add it as a custom connector in claude.ai, Claude Desktop, Cowork or
+  Claude Code; connecting asks you to log in and choose mode, dashboards and lifetime, and creates an ordinary key
+  that you can revoke on the API keys page. Tools: `whoami`, `list_dashboards`, `get_dashboard`, `list_versions`,
+  `dashboard_template`, `publish_dashboard`, `rollback_dashboard`. The endpoint also accepts any key, for
+  `.mcp.json` with a header.
+- The API keys page shows the connector address first, then keys for scripts and cloud environments.
+
+### Changed
+
+- `/client/dashpost-skill` and `/client/dashpost-push` no longer need a key: a cloud environment's setup script
+  doesn't see the environment's variables, so the documented skill install could not work. The install line now
+  uses the site's address directly.
+- The skill defers to the connector's tools when they are available, and no longer only applies when the
+  environment variables are set.
+- The API keys page and docs point to `~/.claude/settings.json` for the variables, not a project's
+  `.claude/settings.json` (which gets committed).
+
+### Upgrade notes
+
+- nginx: add the two new `location ^~ /.well-known/oauth-…` blocks from `deploy/nginx-dashpost.conf` (or the
+  snippet from `dashpost setup`) for the connector's login. Everything else works without them.
+
 ### Documentation
+
+- New page "Connect Claude"; "Agents and schedules" is now "Cloud environments and schedules".
 
 - New API reference page. Documented the full error list, rate limits, `--url`, the manifest limits, the upload
   rules, `DASHPOST_AUTH_INSECURE_COOKIE`, the `dashpost-publish` variables, all local `dashpost` commands, and how
