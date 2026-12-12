@@ -154,6 +154,28 @@ function nextUrl() {
   return ok ? next : "/dashboard/";
 }
 
+// Inloggningssätt som servern har slagit på (github, google, rootcard).
+const ways = (document.querySelector('meta[name="dash-login"]')?.content ?? "rootcard").split(",").filter(Boolean);
+const OAUTH_ERRORS = {
+  not_allowed: "Kontot har inte behörighet. Be den som sköter sajten lägga till det.",
+  cancelled: "Inloggningen avbröts.",
+  state: "Inloggningen gick ut eller startades i en annan flik. Försök igen.",
+  upstream: "Kunde inte prata med inloggningstjänsten. Försök igen om en stund.",
+};
+const oauth = ["github", "google"].filter((w) => ways.includes(w));
+for (const w of oauth) {
+  const a = document.getElementById(`login-${w}`);
+  a.href = `${BASE}/oauth/${w}/start?next=${encodeURIComponent(nextUrl())}`;
+  a.hidden = false;
+}
+document.getElementById("providers").hidden = oauth.length === 0;
+document.getElementById("rootcard").hidden = !ways.includes("rootcard");
+document.getElementById("or").hidden = !(oauth.length && ways.includes("rootcard"));
+const oauthError = new URLSearchParams(location.search).get("error");
+if (oauthError) {
+  document.getElementById("provider-status").textContent = OAUTH_ERRORS[oauthError] ?? `Inloggningen misslyckades (${oauthError}).`;
+}
+
 const form = document.getElementById("form");
 const status = document.getElementById("status");
 const handle = document.getElementById("handle");
@@ -167,7 +189,7 @@ try {
   handle.value = localStorage.getItem("dash-handle") || "";
 } catch {}
 if (new URLSearchParams(location.search).has("out")) show("Du är utloggad.");
-(handle.value ? document.getElementById("password") : handle).focus();
+if (ways.includes("rootcard")) (handle.value ? document.getElementById("password") : handle).focus();
 
 form.addEventListener("submit", async (e) => {
   e.preventDefault();

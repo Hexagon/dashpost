@@ -213,6 +213,10 @@ mod tests {
     #[test]
     fn allowlist_and_next() {
         assert_eq!(parse_allowlist("# x\nAAA # alice\n\n  BBB\n"), vec!["AAA", "BBB"]);
+        // Konton från GitHub/Google (oauth.rs) fungerar i token och allowlist.
+        assert_eq!(parse_allowlist("github:583231 # @octocat\ngoogle:1098\n"), vec!["github:583231", "google:1098"]);
+        let t = make_token(b"0123456789abcdef0123456789abcdef", "github:583231", 2_000_000_000);
+        assert_eq!(check_token(b"0123456789abcdef0123456789abcdef", &t, 1).as_deref(), Some("github:583231"));
         assert_eq!(safe_next("/dashboard/sales/?region=global"), "/dashboard/sales/?region=global");
         assert_eq!(safe_next("//evil.example/dashboard/"), "/dashboard/");
         assert_eq!(safe_next("https://evil.example/"), "/dashboard/");

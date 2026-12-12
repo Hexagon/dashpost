@@ -88,6 +88,9 @@ sudo cp -r web site examples {prefix}/
 sudo install -d -o {user} -g {user} -m 700 {home}/.config/dashpost-auth
 echo '<rootcard-konto-id>  # namn' | sudo -u {user} tee {home}/.config/dashpost-auth/allow
 
+#    Inloggning med GitHub/Google i stället för eller utöver rootcard: se steg 8. Konton i allowlistan skrivs då
+#    `github:<numeriskt id>` och `google:<sub>`. Nekade inloggningar loggas med id, så det går att kopiera därifrån.
+
 # 4. Tjänsterna.
 sudo cp systemd/dashpost.service systemd/dashpost-auth.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now dashpost dashpost-auth
@@ -105,6 +108,18 @@ sudo -u {user} env DASHPOST_ROOT={root} DASHPOST_SITE_URL={origin}/dashboard DAS
 # 7. En nyckel för att publicera utifrån (skrivs en gång). data = bara data/, full = allt.
 sudo -u {user} {prefix}/bin/dashpost key new --name min-agent --scope hello --mode data --days 90
 ```
+
+## 8. Valfritt: GitHub och Google
+
+1. Skapa en OAuth-app. GitHub: Settings → Developer settings → OAuth Apps, callback
+   `{origin}/dashboard/_auth/oauth/github/callback`. Google: Cloud Console → APIs & Services → Credentials →
+   OAuth client ID (Web application), redirect URI `{origin}/dashboard/_auth/oauth/google/callback`.
+2. Lägg hemligheten i en fil som bara tjänsten kan läsa:
+   `sudo install -m 600 -o {user} /dev/stdin {home}/.config/dashpost-auth/github-secret` (klistra in, Ctrl-D).
+3. Avkommentera raderna för leverantören i `/etc/systemd/system/dashpost-auth.service`, fyll i client id och kör
+   `sudo systemctl daemon-reload && sudo systemctl restart dashpost-auth`.
+4. Logga in en gång. Nekade konton loggas (`journalctl -u dashpost-auth`) som `github:<id>`. Lägg till raden i
+   allowlistan, så gäller den direkt.
 
 Kontroll:
 
@@ -198,6 +213,8 @@ mod tests {
         assert!(svc.contains("DASHPOST_ROOT=/srv/dp/dashboard"));
         let ngx = fs::read_to_string(dir.join("nginx/dashpost-location.conf")).unwrap();
         assert!(ngx.contains("root /srv/dp;"));
+        assert!(auth.contains("/var/lib/dp/.config/dashpost-auth/github-secret"));
+        assert!(fs::read_to_string(dir.join("INSTALL.md")).unwrap().contains("https://dash.example.org/dashboard/_auth/oauth/google/callback"));
         assert!(write(&opts(), &dir).is_err(), "skriver inte över");
         fs::remove_dir_all(&dir).unwrap();
     }

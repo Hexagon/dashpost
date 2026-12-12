@@ -13,4 +13,10 @@ button { margin-top: 1rem; font: inherit; padding: .6rem; border: 0; border-radi
 button:disabled { opacity: .6; cursor: progress; }
 #status { min-height: 1.5em; margin: .5rem 0 0; font-size: .9rem; }
 #status.error { color: var(--bad); }
+.providers { display: grid; gap: .6rem; }
+.provider { display: block; text-align: center; padding: .6rem; border: 1px solid var(--line); border-radius: 6px; color: var(--fg); text-decoration: none; background: var(--bg); }
+.provider:hover, .provider:focus { border-color: var(--accent); outline: none; }
+#provider-status { min-height: 0; margin: 0; font-size: .9rem; color: var(--bad); }
+.or { display: flex; align-items: center; gap: .75rem; color: var(--muted); font-size: .85rem; margin: 1.25rem 0 .25rem; }
+.or::before, .or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
 .note { font-size: .8rem; color: var(--muted); margin: 1.5rem 0 0; }

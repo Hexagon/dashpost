@@ -23,8 +23,8 @@ dashboard safely: by default a key may only replace the *data* of one dashboard,
 - **Scoped keys** – per publisher and purpose, limited to named dashboards (`sales`, `team-*`, `*`), with an
   expiry. Mode `data` (default) may only upload `data/*.{json,csv,tsv,txt}` and `dashboard.json`; mode `full` may
   upload everything. Keys are stored as hashes only and can be revoked instantly.
-- **Login** – `dashpost-auth` protects `/dashboard/` with [rootcard](https://rootcard.org) login and an allowlist
-  of accounts, through nginx `auth_request`.
+- **Login** – `dashpost-auth` protects `/dashboard/` through nginx `auth_request`, with an allowlist of accounts.
+  Sign in with [rootcard](https://rootcard.org), GitHub or Google (OAuth with PKCE), in any combination.
 - **Hardening** – loopback-only services, strict path and file-type validation (no symlinks, no traversal, no
   hidden files), size limits and quotas, gzip-bomb protection, per-IP and per-key rate limits, CSRF-proof writes,
   a strict CSP for dashboards, and a JSON audit log that never contains keys. See [docs/DESIGN.md](docs/DESIGN.md).
@@ -139,6 +139,17 @@ Advice:
 | `DASHPOST_AUTH_DAYS` | `30` | session length |
 | `DASHPOST_AUTH_ALLOW_FILE`, `DASHPOST_AUTH_SECRET_FILE` | `~/.config/dashpost-auth/{allow,secret}` | allowlist, cookie secret (created on first start) |
 | `DASHPOST_AUTH_WEB` | `web` | login page directory |
+| `DASHPOST_AUTH_ROOTCARD` | `1` | `0` turns rootcard login off (GitHub or Google required then) |
+| `DASHPOST_AUTH_GITHUB_CLIENT_ID`, `DASHPOST_AUTH_GITHUB_CLIENT_SECRET_FILE` | – | GitHub OAuth app; secret read from a file |
+| `DASHPOST_AUTH_GOOGLE_CLIENT_ID`, `DASHPOST_AUTH_GOOGLE_CLIENT_SECRET_FILE` | – | Google OAuth client; secret read from a file |
+
+### Login with GitHub or Google
+
+Register an OAuth app with the callback `https://<your site>/dashboard/_auth/oauth/github/callback` (GitHub) or
+`…/oauth/google/callback` (Google), put the client secret in a file readable only by the service user, and set the
+two variables above. The allowlist then takes `github:<numeric user id>` and `google:<sub>` lines next to rootcard
+account ids. Denied sign-ins are logged with that id, so you can copy it from the log. Stable ids are used on
+purpose: GitHub usernames and e-mail addresses can change hands. `dashpost setup` writes step-by-step instructions.
 
 The URL prefix is currently fixed to `/dashboard/`.
 

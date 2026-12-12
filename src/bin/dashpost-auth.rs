@@ -2,8 +2,9 @@
 //! skyddad fil; resten av tjänsten är inloggningssidan och dess API. Se ../../README.md.
 
 use dashpost::core;
+use dashpost::oauth::{self, Provider};
 
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -22,6 +23,24 @@ const BASE: &str = "/dashboard/_auth";
 const NONCE_TTL: i64 = 300;
 const MAX_NONCES: usize = 256;
 const MAX_LOG_BYTES: u64 = 2 * 1024 * 1024;
+/// Hur länge en påbörjad GitHub-/Google-inloggning gäller.
+const OAUTH_TTL: i64 = 600;
+const OAUTH_COOKIE: &str = "dash_oauth";
+const MAX_OAUTH_BODY: u64 = 256 * 1024;
+
+/// En OAuth-app hos GitHub eller Google.
+struct OAuthClient {
+    id: String,
+    secret: String,
+}
+
+/// En påbörjad inloggning (nyckeln är `state`).
+struct Pending {
+    provider: Provider,
+    verifier: String,
+    next: String,
+    expires: i64,
+}
 
 struct Config {
     listen: String,
@@ -36,11 +55,16 @@ struct Config {
     session_secs: i64,
     /// `Secure` på kakan (av bara vid lokal test över http).
     secure: bool,
+    /// Rootcard-inloggning på (standard) eller av.
+    rootcard: bool,
+    github: Option<OAuthClient>,
+    google: Option<OAuthClient>,
 }
 
 struct App {
     cfg: Config,
     nonces: Mutex<HashMap<String, i64>>,
+    oauth: Mutex<HashMap<String, Pending>>,
     http: ureq::Agent,
 }
 
@@ -87,6 +111,24 @@ fn load_secret(path: &PathBuf) -> Result<Vec<u8>, String> {
     Ok(s)
 }
 
+/// `DASHPOST_AUTH_<P>_CLIENT_ID` och hemligheten i filen `DASHPOST_AUTH_<P>_CLIENT_SECRET_FILE` (aldrig i miljön,
+/// så att den inte syns i `systemctl show`). Båda eller ingen.
+fn oauth_client(p: &str) -> Result<Option<OAuthClient>, String> {
+    let id = env(&format!("DASHPOST_AUTH_{p}_CLIENT_ID"), "");
+    let file = env(&format!("DASHPOST_AUTH_{p}_CLIENT_SECRET_FILE"), "");
+    match (id.is_empty(), file.is_empty()) {
+        (true, true) => Ok(None),
+        (false, false) => {
+            let secret = std::fs::read_to_string(&file).map_err(|e| format!("{file}: {e}"))?.trim().to_string();
+            if secret.is_empty() {
+                return Err(format!("{file}: tom"));
+            }
+            Ok(Some(OAuthClient { id, secret }))
+        }
+        _ => Err(format!("DASHPOST_AUTH_{p}_CLIENT_ID och DASHPOST_AUTH_{p}_CLIENT_SECRET_FILE måste sättas tillsammans")),
+    }
+}
+
 fn config() -> Result<Config, String> {
     let conf = home_dir().join(".config/dashpost-auth");
     let days: i64 = env("DASHPOST_AUTH_DAYS", "30").parse().map_err(|_| "DASHPOST_AUTH_DAYS: inget heltal")?;
@@ -107,6 +149,15 @@ fn config() -> Result<Config, String> {
         web: PathBuf::from(env("DASHPOST_AUTH_WEB", "web")),
         session_secs: days * 86400,
         secure: env("DASHPOST_AUTH_INSECURE_COOKIE", "0") != "1",
+        rootcard: env("DASHPOST_AUTH_ROOTCARD", "1") != "0",
+        github: oauth_client("GITHUB")?,
+        google: oauth_client("GOOGLE")?,
+    })
+    .and_then(|c: Config| {
+        if !c.rootcard && c.github.is_none() && c.google.is_none() {
+            return Err("inget inloggningssätt: rootcard är avstängt och varken GitHub eller Google är konfigurerat".into());
+        }
+        Ok(c)
     })
 }
 
@@ -200,6 +251,9 @@ async fn check(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
 }
 
 async fn challenge(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    if !app.cfg.rootcard {
+        return err(StatusCode::NOT_FOUND, "disabled");
+    }
     if !origin_ok(&app, &headers) {
         return err(StatusCode::FORBIDDEN, "bad_origin");
     }
@@ -245,6 +299,9 @@ struct LoginBody {
 }
 
 async fn login(State(app): State<Arc<App>>, headers: HeaderMap, Json(body): Json<LoginBody>) -> Response {
+    if !app.cfg.rootcard {
+        return err(StatusCode::NOT_FOUND, "disabled");
+    }
     if !origin_ok(&app, &headers) {
         return err(StatusCode::FORBIDDEN, "bad_origin");
     }
@@ -297,10 +354,25 @@ async fn login_page(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Q
         let next = core::safe_next(q.get("next").map(String::as_str).unwrap_or("/dashboard/")).to_string();
         return no_store((StatusCode::SEE_OTHER, [(header::LOCATION, next)]).into_response());
     }
-    let html = match tokio::fs::read(app.cfg.web.join("login.html")).await {
+    let html = match tokio::fs::read_to_string(app.cfg.web.join("login.html")).await {
         Ok(h) => h,
         Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "no_page"),
     };
+    // Vilka inloggningssätt som visas (login.js läser metataggen).
+    let mut ways: Vec<&str> = Vec::new();
+    if app.cfg.github.is_some() {
+        ways.push("github");
+    }
+    if app.cfg.google.is_some() {
+        ways.push("google");
+    }
+    if app.cfg.rootcard {
+        ways.push("rootcard");
+    }
+    let html = html.replace(
+        r#"<meta name="dash-login" content="rootcard">"#,
+        &format!(r#"<meta name="dash-login" content="{}">"#, ways.join(",")),
+    );
     let mut r = html.into_response();
     let h = r.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
@@ -315,6 +387,159 @@ async fn login_page(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Q
     h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
     h.insert("x-robots-tag", HeaderValue::from_static("noindex, nofollow"));
     no_store(r)
+}
+
+impl App {
+    fn client(&self, p: Provider) -> Option<&OAuthClient> {
+        match p {
+            Provider::GitHub => self.cfg.github.as_ref(),
+            Provider::Google => self.cfg.google.as_ref(),
+        }
+    }
+
+    /// Callback-adressen som registreras hos leverantören: `<första origin>/dashboard/_auth/oauth/<p>/callback`.
+    fn redirect_uri(&self, p: Provider) -> String {
+        format!("{}{BASE}/oauth/{}/callback", self.cfg.origins[0], p.name())
+    }
+
+    fn oauth_cookie(&self, value: &str, max_age: i64) -> HeaderValue {
+        let secure = if self.cfg.secure { "; Secure" } else { "" };
+        HeaderValue::from_str(&format!(
+            "{OAUTH_COOKIE}={value}; Path={BASE}/oauth; Max-Age={max_age}; HttpOnly; SameSite=Lax{secure}"
+        ))
+        .expect("kakan är ASCII")
+    }
+
+    /// Byter koden mot en token och hämtar användaren (blockerande, körs i spawn_blocking).
+    fn oauth_identity(&self, p: Provider, code: &str, verifier: &str) -> Result<oauth::Identity, String> {
+        let c = self.client(p).ok_or("inte konfigurerad")?;
+        let redirect = self.redirect_uri(p);
+        let read = |mut res: ureq::http::Response<ureq::Body>, what: &str| -> Result<serde_json::Value, String> {
+            let status = res.status().as_u16();
+            let body = res
+                .body_mut()
+                .with_config()
+                .limit(MAX_OAUTH_BODY)
+                .read_to_vec()
+                .map_err(|e| format!("{what}: {e}"))?;
+            if status != 200 {
+                return Err(format!("{what}: HTTP {status}"));
+            }
+            serde_json::from_slice(&body).map_err(|e| format!("{what}: {e}"))
+        };
+        let res = self
+            .http
+            .post(p.token_endpoint())
+            .header("Accept", "application/json")
+            .send_form([
+                ("client_id", c.id.as_str()),
+                ("client_secret", c.secret.as_str()),
+                ("code", code),
+                ("redirect_uri", redirect.as_str()),
+                ("grant_type", "authorization_code"),
+                ("code_verifier", verifier),
+            ])
+            .map_err(|e| format!("token: {e}"))?;
+        let token = oauth::access_token(&read(res, "token")?)?;
+        let res = self
+            .http
+            .get(p.user_endpoint())
+            .header("Authorization", &format!("Bearer {token}"))
+            .header("Accept", "application/json")
+            .header("User-Agent", "dashpost-auth")
+            .call()
+            .map_err(|e| format!("user: {e}"))?;
+        oauth::identity(p, &read(res, "user")?)
+    }
+}
+
+fn random_b64(n: usize) -> Option<String> {
+    let mut b = vec![0u8; n];
+    getrandom::getrandom(&mut b).ok()?;
+    Some(rootcard::encoding::base64url_encode(&b))
+}
+
+fn back_to_login(error: &str, next: &str) -> Response {
+    no_store((StatusCode::SEE_OTHER, [(header::LOCATION, format!("{BASE}/login?error={error}&next={next}"))]).into_response())
+}
+
+/// Startar inloggning hos GitHub/Google: state och PKCE sparas här, state binds till webbläsaren med en kaka.
+async fn oauth_start(
+    State(app): State<Arc<App>>,
+    Path(provider): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let Some(p) = Provider::from_name(&provider).filter(|p| app.client(*p).is_some()) else {
+        return err(StatusCode::NOT_FOUND, "unknown_provider");
+    };
+    let next = core::safe_next(q.get("next").map(String::as_str).unwrap_or("/dashboard/")).to_string();
+    let (Some(state), Some(verifier)) = (random_b64(32), random_b64(32)) else {
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "random");
+    };
+    {
+        let mut open = app.oauth.lock().unwrap_or_else(|e| e.into_inner());
+        let t = now();
+        open.retain(|_, e| e.expires > t);
+        if open.len() >= MAX_NONCES {
+            return err(StatusCode::SERVICE_UNAVAILABLE, "busy");
+        }
+        open.insert(state.clone(), Pending { provider: p, verifier: verifier.clone(), next, expires: t + OAUTH_TTL });
+    }
+    let c = app.client(p).expect("kontrollerad ovan");
+    let url = oauth::authorize_url(p, &c.id, &app.redirect_uri(p), &state, &verifier);
+    let mut r = (StatusCode::SEE_OTHER, [(header::LOCATION, url)]).into_response();
+    r.headers_mut().insert(header::SET_COOKIE, app.oauth_cookie(&state, OAUTH_TTL));
+    no_store(r)
+}
+
+/// Tillbaka från GitHub/Google. state måste finnas här (används en gång) och stämma med kakan.
+async fn oauth_callback(
+    State(app): State<Arc<App>>,
+    Path(provider): Path<String>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let Some(p) = Provider::from_name(&provider).filter(|p| app.client(*p).is_some()) else {
+        return err(StatusCode::NOT_FOUND, "unknown_provider");
+    };
+    let state = q.get("state").cloned().unwrap_or_default();
+    let pending = app.oauth.lock().unwrap_or_else(|e| e.into_inner()).remove(&state);
+    let bound = cookie(&headers, OAUTH_COOKIE).is_some_and(|c| !state.is_empty() && c == state);
+    let Some(pend) = pending.filter(|e| bound && e.provider == p && e.expires > now()) else {
+        return back_to_login("state", "/dashboard/");
+    };
+    let clear = app.oauth_cookie("", 0);
+    let fail = |code: &str| {
+        let mut r = back_to_login(code, &pend.next);
+        r.headers_mut().insert(header::SET_COOKIE, clear.clone());
+        r
+    };
+    if q.contains_key("error") {
+        return fail("cancelled");
+    }
+    let Some(code) = q.get("code").filter(|c| !c.is_empty() && c.len() <= 2048).cloned() else {
+        return fail("state");
+    };
+    let app2 = app.clone();
+    let verifier = pend.verifier.clone();
+    let who = match tokio::task::spawn_blocking(move || app2.oauth_identity(p, &code, &verifier)).await {
+        Ok(Ok(w)) => w,
+        Ok(Err(e)) => {
+            eprintln!("dashpost-auth: {}: {e}", p.name());
+            return fail("upstream");
+        }
+        Err(_) => return fail("upstream"),
+    };
+    if !app.allowed(&who.account) {
+        eprintln!("dashpost-auth: nekad, kontot finns inte i allowlistan: {} ({})", who.account, who.display);
+        return fail("not_allowed");
+    }
+    eprintln!("dashpost-auth: inloggad: {} ({})", who.display, who.account);
+    let token = core::make_token(&app.cfg.secret, &who.account, now() + app.cfg.session_secs);
+    let mut r = no_store((StatusCode::SEE_OTHER, [(header::LOCATION, pend.next.clone())]).into_response());
+    r.headers_mut().append(header::SET_COOKIE, session_cookie(&app, &token, app.cfg.session_secs));
+    r.headers_mut().append(header::SET_COOKIE, clear);
+    r
 }
 
 #[tokio::main]
@@ -340,12 +565,19 @@ async fn main() {
         cfg.host,
         cfg.allow_file.display()
     );
-    let app = Arc::new(App { cfg, nonces: Mutex::new(HashMap::new()), http });
+    let ways: Vec<&str> = [("rootcard", cfg.rootcard), ("github", cfg.github.is_some()), ("google", cfg.google.is_some())]
+        .into_iter()
+        .filter_map(|(n, on)| on.then_some(n))
+        .collect();
+    eprintln!("dashpost-auth: inloggning med {}", ways.join(", "));
+    let app = Arc::new(App { cfg, nonces: Mutex::new(HashMap::new()), oauth: Mutex::new(HashMap::new()), http });
     let router = Router::new()
         .route(&format!("{BASE}/check"), get(check))
         .route(&format!("{BASE}/login"), get(login_page).post(login))
         .route(&format!("{BASE}/challenge"), post(challenge))
         .route(&format!("{BASE}/logout"), get(logout))
+        .route(&format!("{BASE}/oauth/{{provider}}/start"), get(oauth_start))
+        .route(&format!("{BASE}/oauth/{{provider}}/callback"), get(oauth_callback))
         .nest_service(&format!("{BASE}/static"), static_dir)
         .layer(axum::extract::DefaultBodyLimit::max(64 * 1024))
         .with_state(app);

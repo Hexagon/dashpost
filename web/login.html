@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
+<meta name="dash-login" content="rootcard">
 <title>Logga in – dashpost</title>
 <link rel="stylesheet" href="static/login.css">
 <script type="module" src="static/login.js"></script>
@@ -11,7 +12,14 @@
 <body>
 <main>
   <h1>dashpost</h1>
-  <p class="lead">Logga in med ditt rootcard.</p>
+  <p class="lead" id="lead">Logga in för att se dashboards.</p>
+  <div id="providers" class="providers" hidden>
+    <a class="provider" id="login-github" href="#" hidden>Logga in med GitHub</a>
+    <a class="provider" id="login-google" href="#" hidden>Logga in med Google</a>
+    <p id="provider-status" role="status" aria-live="polite"></p>
+  </div>
+  <p class="or" id="or" hidden><span>eller med rootcard</span></p>
+  <section id="rootcard" hidden>
   <form id="form" autocomplete="on">
     <label for="handle">Rootcard-id</label>
     <input id="handle" name="username" autocomplete="username" placeholder="Namn#TAGG" required spellcheck="false" autocapitalize="off">
@@ -22,6 +30,7 @@
   </form>
   <p class="note">Lösenordet lämnar aldrig webbläsaren. Det låser upp ditt valv hos ditt rootcard-hem, och sajten får bara
   ett signerat bevis på att det är du. Bara konton som är upplagda för dashboarden släpps in.</p>
+  </section>
 </main>
 </body>
 </html>

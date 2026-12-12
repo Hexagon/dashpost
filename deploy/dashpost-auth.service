@@ -12,6 +12,15 @@ Environment=DASHPOST_AUTH_HOST=https://rootcard.org
 Environment=DASHPOST_AUTH_REALMS=global
 Environment=DASHPOST_AUTH_DAYS=30
 Environment=DASHPOST_AUTH_WEB=/opt/dashpost/web
+# Inloggning med GitHub och/eller Google (valfritt). Callback-adresser att registrera hos leverantören:
+#   https://example.com/dashboard/_auth/oauth/github/callback och …/oauth/google/callback
+# Hemligheten ligger i en fil (600, läsbar för User=), aldrig i miljön.
+#Environment=DASHPOST_AUTH_GITHUB_CLIENT_ID=
+#Environment=DASHPOST_AUTH_GITHUB_CLIENT_SECRET_FILE=/var/lib/dashpost/.config/dashpost-auth/github-secret
+#Environment=DASHPOST_AUTH_GOOGLE_CLIENT_ID=
+#Environment=DASHPOST_AUTH_GOOGLE_CLIENT_SECRET_FILE=/var/lib/dashpost/.config/dashpost-auth/google-secret
+# Stäng av rootcard (då krävs GitHub eller Google):
+#Environment=DASHPOST_AUTH_ROOTCARD=0
 # Allowlist och kakhemlighet: ~/.config/dashpost-auth/{allow,secret} (standard),
 # eller DASHPOST_AUTH_ALLOW_FILE / DASHPOST_AUTH_SECRET_FILE.
 ExecStart=/opt/dashpost/bin/dashpost-auth

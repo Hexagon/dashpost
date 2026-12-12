@@ -6,6 +6,13 @@ GitHub release notes.
 
 ## [Unreleased]
 
+### Added
+
+- Login with GitHub and Google (OAuth 2.0 authorization code with PKCE, single-use state bound to the browser) as
+  alternatives to rootcard. Allowlist entries `github:<id>` and `google:<sub>`. `DASHPOST_AUTH_ROOTCARD=0` turns
+  rootcard off.
+- nginx template: rate limit for the login endpoints (`dashpost_auth` zone).
+
 ## [0.1.0] - 2026-12-12
 
 First public release.

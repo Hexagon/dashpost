@@ -237,3 +237,19 @@ Cargo.lock) kontrollerades mot OSV, och inga kända sårbarheter hittades.
 
 Regel för dashboards: värden från `data/` visas med `textContent` eller `dash.esc()`, aldrig rått i `innerHTML`.
 Bibliotek läggs lokalt (CSP:n blockerar externa källor). SVG och JS kan bara laddas upp med full nyckel.
+
+## Inloggning med GitHub och Google (2026-12-12)
+
+- OAuth 2.0 authorization code med PKCE (S256). `state` är 32 slumpbyte, gäller 10 minuter, kan bara användas en
+  gång och måste stämma med kakan `dash_oauth` (HttpOnly, SameSite=Lax, bara `/dashboard/_auth/oauth`). Det stoppar
+  inloggnings-CSRF, alltså att någon loggar in offret på angriparens konto.
+- Callback-adressen är fast (`<första origin>/dashboard/_auth/oauth/<leverantör>/callback`), och `next` går genom
+  samma `safe_next` som rootcard.
+- Kodbytet och användaranropet går bara till leverantörens fasta https-adresser (ingen redirect följs, svaret är
+  högst 256 kB). Access-token används bara för att hämta användaren och sparas inte. GitHub begärs utan scope.
+  Google begärs med `openid email`, och e-posten används bara i loggen och bara om den är verifierad.
+- Konton är `github:<numeriskt id>` och `google:<sub>`, inte användarnamn eller e-post, som kan bytas eller
+  återanvändas. Allowlistan avgör, precis som för rootcard. Leverantören gör bara identifieringen.
+- Klienthemligheten läses från en fil, inte från miljön, så att den inte syns i `systemctl show` eller `/proc`.
+- Påbörjade inloggningar hålls i minnet (högst 256). nginx-mallen har därför en rate limit på `/dashboard/_auth/`
+  (`dashpost_auth`, 60/min per IP), så att en enskild klient inte kan fylla listan.
