@@ -33,7 +33,8 @@ sent in a header through a file descriptor, so it never shows up in `ps` or in s
 | `full` | everything: HTML, JavaScript, CSS, images | creating a dashboard or changing its layout |
 
 With a data key you can still point the client at the whole dashboard directory: it asks the server for the key's
-mode and only sends `dashboard.json` and `data/`. The layout always comes from the current version.
+mode and only sends `dashboard.json` and `data/`. The layout always comes from the current version, and of
+`dashboard.json` only `updated` is used. A data key cannot create a dashboard: the first version needs a full key.
 
 ## A new dashboard (full key)
 
@@ -54,6 +55,7 @@ mkdir -p upd/data && cp sales.json upd/data/sales.json
 ```
 
 Or start from what is published (`--get sales current ./sales`), change `data/`, and publish the directory.
+`--get` writes into a new or empty directory.
 
 Publishing identical content does not create a new version (`"unchanged": true`).
 
@@ -70,17 +72,26 @@ dashpost-push --list                                 dashboards the key covers
 dashpost-push --whoami                               about the key
 ```
 
-`--overlay` (full key) lays the files on top of the current version instead of replacing it. Exit codes: 0 ok,
-1 error (validation, key, network), 2 wrong usage.
+`--overlay` (full key) lays the files on top of the current version instead of replacing it; nothing is removed.
+`--url <address>` overrides `DASHPOST_URL`. The key can also be in a file named by `DASHPOST_KEY_FILE` (default
+`~/.config/dashpost/push.key`). The client refuses `http://` except to `127.0.0.1` and `localhost`. Exit codes:
+0 ok, 1 error (validation, key, network), 2 wrong usage.
 
 ## When it fails
 
 Errors come back as JSON, `{"error": "<code>", "message": "…"}`:
 
-| Code | Meaning |
-|---|---|
-| `invalid` | something in the files breaks a rule; the message says which file |
-| `key_required`, `bad_key` | no key, or a wrong, expired or revoked key |
-| `out_of_scope` | the key does not cover that dashboard |
-| `rate_limited`, `busy` | too many requests; wait a little |
-| `quota` | the dashboard or the server is full; ask the server owner |
+| Code | HTTP | Meaning |
+|---|---|---|
+| `invalid` | 400 | something in the files breaks a rule; the message says which file |
+| `key_required`, `bad_key` | 401 | no key, or a wrong, expired or revoked key |
+| `out_of_scope` | 403 | the key does not cover that dashboard |
+| `browser` | 403 | a write came from a browser (it had an `Origin` header); writes only work from scripts |
+| `not_found` | 404 | no such dashboard or version (a data key cannot create a dashboard) |
+| – | 413 | the upload is larger than 20 MB |
+| `rate_limited` | 429 | too many publishes (30 per key and hour) or too many wrong keys from your IP (10 locks it for 15 minutes) |
+| `busy` | 503 | the server is handling other uploads; try again in a minute |
+| `quota` | 507 | the dashboard or the server is full; ask the server owner |
+| `internal` | 500 | a server error; the details are only in the server's log |
+
+The full list of endpoints is in the [API reference](/use/api/).

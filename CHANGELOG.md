@@ -6,6 +6,13 @@ GitHub release notes.
 
 ## [Unreleased]
 
+### Documentation
+
+- New API reference page. Documented the full error list, rate limits, `--url`, the manifest limits, the upload
+  rules, `DASHPOST_AUTH_INSECURE_COOKIE`, the `dashpost-publish` variables, all local `dashpost` commands, and how
+  to upgrade (including `dashpost-publish --shared`).
+- The skill mentions `not_found` and that a data key cannot create a dashboard.
+
 ## [0.2.0] - 2026-12-12
 
 ### Changed

@@ -51,6 +51,12 @@ The same store can be managed locally, without the API:
 ```sh
 dashpost versions sales
 dashpost rollback sales 2026-12-12-140545
-dashpost pin sales 2026-12-12-140545     # never pruned
+dashpost pin sales 2026-12-12-140545     # never pruned; unpin to undo
 dashpost prune sales
+dashpost publish sales ./sales --note "…"  # publish a local directory (--dry-run to validate)
+dashpost migrate                         # turn plain directories from before versioning into versions
+dashpost regen                           # rebuild the start page's list
 ```
+
+All take `--root DIR` (default `DASHPOST_ROOT`). To also copy the shared runtime and check that the login protects
+the store first, use `dashpost-publish` ([configuration](/run/configuration/#dashpost-publish)).

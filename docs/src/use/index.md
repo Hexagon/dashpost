@@ -24,3 +24,4 @@ Then:
 - [Publish from the command line](/use/publishing/)
 - [Write a dashboard by hand](/use/dashboards/)
 - [Versions and rollback](/use/versions/)
+- [API reference](/use/api/), for your own client

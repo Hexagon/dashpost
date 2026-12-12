@@ -41,14 +41,19 @@ variables and a skill), then ask any Claude session or scheduled task to publish
 src/bin/dashpost.rs        store + API server (`dashpost serve`) and admin CLI (publish, rollback, keys, …)
 src/bin/dashpost-auth.rs   login service for nginx auth_request
 src/{store,keys,core}.rs   version store, API keys, login verification
+src/{oauth,setup}.rs       GitHub/Google login, `dashpost setup`
 web/                       login page (rootcard JS client vendored, MIT/Apache-2.0)
-site/                      shared runtime (_shared/dash.js, theme.css) and the start page listing dashboards
+site/                      shared runtime (_shared/dash.js, theme.css), the API keys page and the start page
 bin/dashpost-push          remote client (bash + curl + tar)
 bin/dashpost-publish       local publishing from a directory on the server
 deploy/                    systemd units and nginx snippets (examples)
 examples/hello/            a minimal dashboard
-skills/dashpost/           skill that teaches AI agents to publish
+skills/dashpost/           skill that teaches AI agents to publish (also served by the API)
+docs/                      the documentation site (ombryt) and DESIGN.md
 ```
+
+`web/`, `site/`, `deploy/`, `bin/`, `examples/` and `skills/` are built into the binaries, so `cargo install`
+is enough for `dashpost setup`, and the server always hands out the client and skill that match it.
 
 ## A dashboard
 
@@ -58,7 +63,8 @@ A dashboard is a directory with `index.html`, `dashboard.json` and usually `data
 { "id": "hello", "title": "Hello dashpost", "description": "…", "updated": "2026-12-12" }
 ```
 
-`id` must equal the name (`a-z`, `0-9`, `-`). Optional fields: `source`, `tags`, `x-…`. Unknown fields are rejected.
+`id` must equal the name (`a-z`, `0-9`, `-`). Optional fields: `source`, `tags` (at most 10), `x-…`. Unknown fields
+are rejected.
 Allowed extensions: `html htm css js mjs json svg png webp jpg jpeg gif ico avif csv tsv txt md woff2`.
 See [examples/hello](examples/hello).
 
@@ -68,7 +74,7 @@ Requires Rust (edition 2024) or a [release binary](https://github.com/Hexagon/da
 rsync, and an account to log in with – [rootcard](https://rootcard.org) needs no setup at all.
 
 ```sh
-cargo install dashpost          # or: cargo build --release in a clone
+cargo install dashpost --locked   # or: cargo build --release in a clone
 dashpost setup --origin https://example.com ./dashpost-setup
 ```
 
@@ -80,6 +86,10 @@ exact `sudo` commands to run (service user, store, units, nginx, allowlist, firs
 
 `dashpost-publish` refuses to write anything unless `/dashboard/` answers with a redirect to the login page, so a
 misconfigured nginx never makes dashboards public. The files in `deploy/` are the same templates, for manual setups.
+
+To upgrade: install the new version, copy the files again as in `INSTALL.md`, restart both services and run
+`dashpost-publish --shared` to update the shared runtime in the store. See
+[Install](https://dashpost.56k.guru/run/install/#upgrade).
 
 ## Publishing from anywhere
 
@@ -104,7 +114,12 @@ dashpost-push --note "Week 51" sales ./sales     # publish a new version
 dashpost-push --versions sales
 dashpost-push --get sales current ./copy
 dashpost-push --rollback sales 2026-12-12-140545
+dashpost-push --list                             # dashboards the key covers
 ```
+
+`--url` overrides `DASHPOST_URL`, and `--help` shows everything. A data key cannot create a dashboard; the first
+version needs a full key. Publishing identical content gives `"unchanged": true` and no new version. The endpoints
+are listed in the [API reference](https://dashpost.56k.guru/use/api/).
 
 With a `data` key the client sends only `dashboard.json` and `data/` (it asks the server for the key's mode), and
 everything else is taken from the current version. So the same directory works with both kinds of keys. An agent can fetch the client itself with its key:
@@ -158,6 +173,7 @@ Advice:
 | `DASHPOST_AUTH_ALLOW_FILE`, `DASHPOST_AUTH_SECRET_FILE` | `~/.config/dashpost-auth/{allow,secret}` | allowlist, cookie secret (created on first start) |
 | `DASHPOST_AUTH_WEB` | `web` | login page directory |
 | `DASHPOST_AUTH_ROOTCARD` | `1` | `0` turns rootcard login off (GitHub or Google required then) |
+| `DASHPOST_AUTH_INSECURE_COOKIE` | `0` | `1` drops the cookie's `Secure` flag; only for local testing over http |
 | `DASHPOST_AUTH_GITHUB_CLIENT_ID`, `DASHPOST_AUTH_GITHUB_CLIENT_SECRET_FILE` | – | GitHub OAuth app; secret read from a file |
 | `DASHPOST_AUTH_GOOGLE_CLIENT_ID`, `DASHPOST_AUTH_GOOGLE_CLIENT_SECRET_FILE` | – | Google OAuth client; secret read from a file |
 
@@ -168,6 +184,10 @@ Register an OAuth app with the callback `https://<your site>/dashboard/_auth/oau
 two variables above. The allowlist then takes `github:<numeric user id>` and `google:<sub>` lines next to rootcard
 account ids. Denied sign-ins are logged with that id, so you can copy it from the log. Stable ids are used on
 purpose: GitHub usernames and e-mail addresses can change hands. `dashpost setup` writes step-by-step instructions.
+
+`dashpost serve` reads the same allowlist and cookie secret as `dashpost-auth` (for reads with a login and the API
+keys page), so run both as the same user. `dashpost-publish` uses `DASHPOST_ROOT`, `DASHPOST_SITE_URL` (required,
+for the login check), `DASHPOST_SITE` and `DASHPOST_BIN`.
 
 The URL prefix is currently fixed to `/dashboard/`.
 

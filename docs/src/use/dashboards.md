@@ -23,22 +23,28 @@ sales/
 
 | Field | |
 |---|---|
-| `id` | the dashboard's name: `a-z`, `0-9` and `-` |
+| `id` | the dashboard's name: `a-z`, `0-9` and `-`, at most 63 characters, not starting with `-` |
 | `title` | 1–120 characters, shown on the start page |
-| `description` | up to 500 characters (may be empty) |
+| `description` | required, up to 500 characters (may be empty) |
 | `updated` | `YYYY-MM-DD`, the date of the data |
-| `source`, `tags`, `x-…` | optional |
+| `source` | optional text, up to 300 characters |
+| `tags` | optional list of at most 10 names (`a-z`, `0-9`, `-`) |
+| `x-…` | optional fields of your own |
 
 Unknown fields are rejected, so typos don't go unnoticed.
 
 ## Rules
 
-- Only regular files: no symlinks, no hidden files.
+- `index.html` and `dashboard.json` are required.
+- Only regular files: no symlinks, hard links or hidden files. Path segments start with a letter or digit and
+  contain only `A-Z a-z 0-9 . _ -`; at most 6 levels and 200 characters. Two names that differ only in case are
+  rejected.
 - Allowed file types: `html htm css js mjs json svg png webp jpg jpeg gif ico avif csv tsv txt md woff2`.
 - Every `.json` file must parse.
 - Pages run under a strict Content Security Policy: **no external scripts, styles, fonts or requests**. Put
   libraries such as d3 or Chart.js next to `index.html`.
-- Limits (defaults): 20 MB per upload, 50 MB unpacked, 1000 files.
+- Limits (defaults): 20 MB per upload (compressed), 50 MB unpacked, 20 MB per file, 1000 files. The server
+  owner can change them.
 
 ## The runtime: dash.js
 
