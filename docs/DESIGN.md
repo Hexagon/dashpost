@@ -204,12 +204,12 @@ JS (from a leaked **full** key or a tricked agent) could, in a logged-in user's 
 Measures:
 1. **Data keys** wherever possible. External environments never get a full key.
 2. **Headers for `/dashboard/`** (in `deploy/nginx-dashpost.conf`): `Content-Security-Policy: default-src 'self';
-   script-src 'self' 'unsafe-inline' https://track.webpulseanalytics.com; style-src 'self' 'unsafe-inline';
-   img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://track.webpulseanalytics.com;
-   frame-src 'self'; frame-ancestors 'self'; form-action 'self'; base-uri 'none'; object-src 'none'`, plus
+   script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src
+   'self' data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'; form-action 'self'; base-uri
+   'none'; object-src 'none'`, plus
    `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` and `X-Frame-Options: SAMEORIGIN`. Hidden
    files give 404. `'unsafe-inline'` is needed because most dashboards have inline scripts. External resources are
-   blocked, except the webpulse analytics that the list page (`site/index.html`) loads.
+   blocked.
 3. **Long term (open question):** put the dashboard content on its own origin (e.g. `dash.example.com`) with its
    own cookie, so uploaded JS never shares an origin with the login page. The CSP could then also be tightened
    with a nonce.

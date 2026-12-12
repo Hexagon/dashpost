@@ -16,6 +16,8 @@ GitHub release notes.
 - `dashpost-push --overlay` with a data key now sends only `dashboard.json` and `data/`, as without `--overlay`,
   instead of an upload the server refuses. `http://localhost` and `http://127.0.0.1` work without a port.
 - The version dropdown and the start page had a few Swedish words left.
+- The start page and the nginx template no longer load or allow a third-party analytics script; it belonged to
+  one site, not to every installation.
 - API keys page: revoking a key no longer re-runs the page's setup code; the login redirect encodes `next`.
 
 ### Documentation
