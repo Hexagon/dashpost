@@ -32,6 +32,6 @@ nav_order: 5
 - **Protect the server account.** Whoever can write to the store, the key file or the allowlist controls
   dashpost.
 
-The [design notes](https://github.com/Hexagon/dashpost/blob/main/docs/DESIGN.md) (Swedish) describe the version
+The [design notes](https://github.com/Hexagon/dashpost/blob/main/docs/DESIGN.md) describe the version
 model, the API and the security review in detail. Report vulnerabilities privately to the maintainer through
 GitHub's security advisories.

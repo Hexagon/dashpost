@@ -97,10 +97,10 @@
         for (const v of ix.versions) {
           const label = `${when(v)}${v.id === ix.current ? " (current)" : ""}${v.note ? " – " + v.note : ""}`;
           const o = new Option(label, v.id);
-          o.title = `Data ${v.updated || "?"}, publicerad av ${v.by || "?"}`;
+          o.title = `Data ${v.updated || "?"}, published by ${v.by || "?"}`;
           sel.append(o);
         }
-        if (![...sel.options].some((o) => o.value === id)) sel.append(new Option(`${id} (gallrad)`, id));
+        if (![...sel.options].some((o) => o.value === id)) sel.append(new Option(`${id} (pruned)`, id));
         sel.value = id;
         sel.addEventListener("change", () => {
           const v = sel.value;

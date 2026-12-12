@@ -6,7 +6,27 @@ GitHub release notes.
 
 ## [Unreleased]
 
+### Fixed
+
+- Error messages that were still in Swedish (`not_found` for an unknown dashboard's versions, some manifest and
+  archive errors, and the `migrate`, `rollback` and `prune` commands) are now in English. Error codes are
+  unchanged.
+- `POST /d/<name>/current` checks the key before the body, and a body that is not `{"version": "…"}` gives the
+  usual JSON error (`400 invalid`) instead of a plain-text answer. `Content-Type` is no longer required.
+- `dashpost-push --overlay` with a data key now sends only `dashboard.json` and `data/`, as without `--overlay`,
+  instead of an upload the server refuses. `http://localhost` and `http://127.0.0.1` work without a port.
+- The version dropdown and the start page had a few Swedish words left.
+- API keys page: revoking a key no longer re-runs the page's setup code; the login redirect encodes `next`.
+
 ### Documentation
+
+- `docs/DESIGN.md` is now in English.
+- API reference: the MCP and OAuth rows were cut off from the endpoint table; added the version list format,
+  `curl` examples for publishing and rollback, the `/keys` endpoints, `whoami` with a login, and the limit of two
+  concurrent heavy jobs.
+- The client is fetched without a key everywhere (Publishing, Cloud environments, DESIGN.md), as since 0.3.0.
+- Writing a dashboard: a full reference for `dash.js` (`source`, `draw` with `mount`, `data-dash-versions`,
+  turning the version picker off).
 
 - Connecting the Claude apps: choose no login under Authentication and add the request header
   `Authorization: Bearer <key>`. The API keys page shows the header value with a new key. OAuth login is described

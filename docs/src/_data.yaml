@@ -6,5 +6,5 @@ top_links:
 nav_links:
   - title: Changelog
     url: https://github.com/Hexagon/dashpost/blob/main/CHANGELOG.md
-  - title: Design notes (Swedish)
+  - title: Design notes
     url: https://github.com/Hexagon/dashpost/blob/main/docs/DESIGN.md
