@@ -104,7 +104,7 @@ pub fn verify_login(
     realms: &[String],
     now: i64,
 ) -> Result<LogState, LoginError> {
-    if !origins.iter().any(|o| *o == claim.recipient) {
+    if !origins.contains(&claim.recipient) {
         return Err(LoginError::Invalid);
     }
     let challenge = statement_challenge(&login_statement(nonce)).map_err(|_| LoginError::Invalid)?;

@@ -151,6 +151,16 @@ cargo test
 The tests cover path traversal, symlinks and other special files, hidden files, file types, size limits, gzip
 bombs, key scopes and modes, pruning, rollback and the rootcard login flow.
 
+## Releasing
+
+1. Move the `[Unreleased]` entries in [CHANGELOG.md](CHANGELOG.md) to a new `## [x.y.z] - YYYY-MM-DD` section and
+   bump `version` in `Cargo.toml` (then `cargo build` to update `Cargo.lock`). Commit.
+2. `git tag -a vX.Y.Z -m "dashpost X.Y.Z" && git push origin vX.Y.Z`.
+
+The [release workflow](.github/workflows/release.yml) tests, publishes to crates.io with trusted publishing, builds
+Linux binaries (x86_64, aarch64, glibc 2.35+) and creates the GitHub release: the CHANGELOG section first, then GitHub's
+generated list of changes.
+
 ## License
 
 MIT, see [LICENSE](LICENSE). The vendored rootcard client in `web/static/vendor/rootcard` is MIT or Apache-2.0.

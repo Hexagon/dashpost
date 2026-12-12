@@ -389,11 +389,10 @@ pub fn check_manifest(bytes: &[u8], name: &str) -> Result<Map<String, Value>, Er
     if !s("updated").is_some_and(valid_date) {
         return invalid("dashboard.json: updated ska vara ÅÅÅÅ-MM-DD");
     }
-    if let Some(v) = m.get("source") {
-        if !v.as_str().is_some_and(|t| t.chars().count() <= 300) {
+    if let Some(v) = m.get("source")
+        && !v.as_str().is_some_and(|t| t.chars().count() <= 300) {
             return invalid("dashboard.json: source ska vara text, högst 300 tecken");
         }
-    }
     if let Some(v) = m.get("tags") {
         let ok = v.as_array().is_some_and(|a| {
             a.len() <= 10 && a.iter().all(|t| t.as_str().is_some_and(|t| valid_name(t) && t.len() <= 30))
@@ -691,11 +690,10 @@ impl Store {
         }
         let (manifest, files, bytes, tree) = validate(stage, name)?;
         let mut ix = self.index(name)?;
-        if let Some(cv) = ix.versions.iter().find(|v| Some(&v.id) == cur.as_ref()) {
-            if cv.tree == tree {
+        if let Some(cv) = ix.versions.iter().find(|v| Some(&v.id) == cur.as_ref())
+            && cv.tree == tree {
                 return Ok(Outcome { version: cv.id.clone(), unchanged: true, dry_run: how.dry_run, files, bytes, pruned: vec![] });
             }
-        }
         let id = self.free_id(name, now);
         if how.dry_run {
             return Ok(Outcome { version: id, unchanged: false, dry_run: true, files, bytes, pruned: vec![] });
@@ -804,11 +802,10 @@ impl Store {
         for e in fs::read_dir(&self.root).map_err(io_err(self.root.display()))? {
             let e = e.map_err(io_err(self.root.display()))?;
             let n = e.file_name().to_string_lossy().into_owned();
-            if let Some((a, b)) = n.split_once('@') {
-                if valid_name(a) && valid_version(b) && name.is_none_or(|x| x == a) {
+            if let Some((a, b)) = n.split_once('@')
+                && valid_name(a) && valid_version(b) && name.is_none_or(|x| x == a) {
                     out.push(e.path());
                 }
-            }
         }
         Ok(out)
     }

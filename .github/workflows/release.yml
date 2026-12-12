@@ -1,0 +1,132 @@
+name: Release
+
+# Push a tag vX.Y.Z (matching version in Cargo.toml) to publish:
+#   1. tests, 2. crates.io (trusted publishing), 3. GitHub release with notes and Linux binaries.
+# Run manually (workflow_dispatch) for an existing tag to (re)create its GitHub release; publishing to crates.io is
+# skipped when that version is already there.
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag, e.g. v0.1.0"
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - id: v
+        name: Tag matches Cargo.toml
+        run: |
+          version="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name=="dashpost") | .version')"
+          [ "v$version" = "$TAG" ] || { echo "::error::tag $TAG does not match Cargo.toml version $version"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked
+
+  crates-io:
+    needs: check
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - id: exists
+        name: Already on crates.io?
+        run: |
+          code="$(curl -s -o /dev/null -w '%{http_code}' -A 'dashpost-release (github.com/Hexagon/dashpost)' \
+            "https://crates.io/api/v1/crates/dashpost/${{ needs.check.outputs.version }}")"
+          echo "skip=$([ "$code" = 200 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.exists.outputs.skip != 'true'
+      - uses: rust-lang/crates-io-auth-action@v1
+        if: steps.exists.outputs.skip != 'true'
+        id: auth
+      - if: steps.exists.outputs.skip != 'true'
+        run: cargo publish --locked
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+
+  binaries:
+    needs: check
+    strategy:
+      matrix:
+        include:
+          # Built natively on Ubuntu 22.04 so the binaries run on glibc 2.35 and newer.
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-22.04
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Archive
+        run: |
+          name="dashpost-$TAG-${{ matrix.target }}"
+          mkdir "$name"
+          cp target/${{ matrix.target }}/release/dashpost target/${{ matrix.target }}/release/dashpost-auth \
+             bin/dashpost-push bin/dashpost-publish LICENSE README.md "$name/"
+          tar -czf "$name.tar.gz" "$name"
+          sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: dashpost-*.tar.gz*
+
+  github-release:
+    needs: [check, crates-io, binaries]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Release notes from CHANGELOG.md
+        run: |
+          v="${{ needs.check.outputs.version }}"
+          # The section "## [x.y.z] ..." up to the next "## ".
+          awk -v v="$v" '
+            /^## / { if (found) exit; if (index($0, "[" v "]")) { found = 1; next } }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          [ -s notes.md ] || echo "See the commits below." > notes.md
+          printf '\n**Install:** `cargo install dashpost --version %s`, or download a binary below, then run `dashpost setup --origin https://your.site ./out`.\n' "$v" >> notes.md
+          cat notes.md
+      - name: Create or update release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --notes-file notes.md
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --verify-tag --title "dashpost ${{ needs.check.outputs.version }}" \
+              --notes-file notes.md --generate-notes
+          fi
