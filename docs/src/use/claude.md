@@ -5,22 +5,29 @@ parent: Using dashpost
 nav_order: 4
 ---
 
-dashpost is a **connector** for Claude (an MCP server with OAuth login). Add it once, and Claude can create,
-update and roll back dashboards from any chat, in the Claude apps as well as in Claude Code. You need no key, no
-environment variables and no skill: you log in to dashpost when you connect, and choose what Claude may do.
+dashpost is a **connector** for Claude (an MCP server). Add it once, and Claude can create, update and roll back
+dashboards from any chat, in the Claude apps as well as in Claude Code. You need no environment variables and no
+skill.
 
 The address of the connector is your site plus `/dashboard/_api/v1/mcp`, for example
 `https://your.site/dashboard/_api/v1/mcp`. The **API keys** page shows it, ready to copy.
 
 ## Claude apps (claude.ai, Desktop, mobile, Cowork)
 
-1. **Settings → Connectors → Add custom connector.** Name: `dashpost`. URL: the address above. Leave the advanced
-   settings empty.
-2. Click **Connect**. Your dashpost site opens: log in, choose what Claude may do and for how long, and click
-   **Allow**.
-   - *Create and change dashboards* (HTML, JavaScript and data) or *Only update data*.
-   - Which dashboards: `*` for all, or names like `sales, team-*`.
-3. In a chat, turn the connector on (the tools menu) and ask:
+1. On your site's **API keys** page, create a key. Choose what Claude may do (*Create and change dashboards*, or
+   *Only update data* for dashboards that exist), which dashboards (`*` for all, or names like `sales, team-*`)
+   and for how long. Copy the key (`dpk_…`); it is shown once.
+2. In Claude: **Settings → Connectors → Add custom connector.** Name: `dashpost`. URL: the address above.
+3. Under **Authentication**, choose **no login** (the last option). Claude warns that the server asked for a login
+   when it checked it; that is expected, since the key comes next.
+4. Under **Request headers**, add one header:
+
+   | Header name | Value |
+   |---|---|
+   | `Authorization` | `Bearer dpk_…` (the word `Bearer`, a space, then your key) |
+
+   Keep it marked as required, and save.
+5. In a chat, turn the connector on (the tools menu) and ask:
 
    ```text
    Publish a dashpost dashboard called "sales" that shows monthly sales per region from <source>,
@@ -29,11 +36,14 @@ The address of the connector is your site plus `/dashboard/_api/v1/mcp`, for exa
 
    Claude answers with the dashboard's address and the version.
 
-In Team and Enterprise plans, an owner adds the connector under **Organization settings → Connectors** first;
-then everyone connects with their own dashpost login.
+Claude stores the header value and never shows it again. To change what Claude may do, or when the key expires,
+create a new key and edit the connector's header. Revoking the key on the API keys page cuts Claude off at once.
 
-The connection is an ordinary dashpost key named after the app (`claude`). It is listed on the API keys page,
-where you can revoke it; Claude then asks you to connect again. When it expires, the same happens.
+In Team and Enterprise plans, an owner adds the connector under **Organization settings → Connectors** first.
+
+**Alternative: log in instead of a key.** Choose **Log in now** under Authentication and leave the headers empty.
+Claude then opens your site: log in, choose what Claude may do, and click **Allow**. This creates a key named after
+the app (`claude`), listed on the API keys page. It needs the OAuth locations in nginx (see the end of this page).
 
 ## Claude Code
 
@@ -41,10 +51,10 @@ where you can revoke it; Claude then asks you to connect again. When it expires,
 claude mcp add --transport http --scope user dashpost https://your.site/dashboard/_api/v1/mcp
 ```
 
-Then run `/mcp` in Claude Code and choose **dashpost → Authenticate**: the login opens in your browser.
+Then run `/mcp` in Claude Code and choose **dashpost → Authenticate**: the login opens in your browser. Or give it a
+key directly: add `--header "Authorization: Bearer dpk_…"` to the command.
 
-Where no browser is available (cloud sessions, CI), give the connector a key instead, from an environment
-variable, in `.mcp.json`:
+Where no browser is available (cloud sessions, CI), take the key from an environment variable in `.mcp.json`:
 
 ```json
 {

@@ -135,12 +135,12 @@ curl -fsS "$DASHPOST_URL/client/dashpost-push" -o dashpost-push && chmod +x dash
 
 ### Claude
 
-In the Claude apps and in Claude Code, add `https://example.com/dashboard/_api/v1/mcp` as a custom connector
-(claude.ai: Settings → Connectors → Add custom connector; Claude Code:
-`claude mcp add --transport http --scope user dashpost https://example.com/dashboard/_api/v1/mcp`). Claude opens your
-site, you log in and choose the mode, dashboards and lifetime, and it gets a key of its own. nginx must pass
-`/.well-known/oauth-*` to `dashpost serve` (the snippet from `dashpost setup` does). See
-[Connect Claude](https://dashpost.56k.guru/use/claude/).
+In the Claude apps, add `https://example.com/dashboard/_api/v1/mcp` as a custom connector (Settings → Connectors →
+Add custom connector), choose no login under Authentication, and add the request header
+`Authorization: Bearer dpk_…` with a key from the API keys page. In Claude Code:
+`claude mcp add --transport http --scope user dashpost https://example.com/dashboard/_api/v1/mcp --header "Authorization: Bearer dpk_…"`.
+Logging in with OAuth instead of a key also works, if nginx passes `/.well-known/oauth-*` to `dashpost serve` (the
+snippet from `dashpost setup` does). See [Connect Claude](https://dashpost.56k.guru/use/claude/).
 
 For Claude Code cloud environments and scheduled tasks, where no one can log in:
 [skills/dashpost/SKILL.md](skills/dashpost/SKILL.md) is a ready-made skill (Claude Code / Agent Skills format) that
