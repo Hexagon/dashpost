@@ -198,11 +198,11 @@ en läckt **full** nyckel eller en lurad agent) skulle i en inloggad användares
 Åtgärder:
 1. **Datanycklar** som standard. Externa miljöer får aldrig en full nyckel.
 2. **Huvuden för `/dashboard/`** (i `deploy/nginx-dashpost.conf`): `Content-Security-Policy: default-src 'self';
-   script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'
-   data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'; form-action 'self'; base-uri 'none';
+   script-src 'self' 'unsafe-inline' https://track.webpulseanalytics.com; style-src 'self' 'unsafe-inline'; img-src
+   'self' data: blob:; font-src 'self' data:; connect-src 'self' https://track.webpulseanalytics.com; frame-src 'self'; frame-ancestors 'self'; form-action 'self'; base-uri 'none';
    object-src 'none'`, plus `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` och
    `X-Frame-Options: SAMEORIGIN`. Dolda filer ger 404. `'unsafe-inline'` behövs eftersom de flesta dashboards har
-   inline-skript. Externa resurser blockeras.
+   inline-skript. Externa resurser blockeras, utom webpulse-analysen som listsidan (`site/index.html`) laddar.
 3. **Långsiktigt (öppen fråga):** lägg dashboardinnehållet på en egen origin (t.ex. `dash.example.com`) med en egen
    kaka, så att uppladdad JS aldrig delar origin med inloggningssidan. Då kan CSP:n också skärpas med nonce.
 
