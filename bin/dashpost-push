@@ -9,6 +9,7 @@ KEY_FILE="${DASHPOST_KEY_FILE:-$HOME/.config/dashpost/push.key}"
 usage() {
   cat <<EOF
 Användning:
+  dashpost-push --init <namn> <katalog>                     skapa en ny dashboard från mallen (offline)
   dashpost-push [--note TEXT] [--overlay] <namn> <katalog>   publicera katalogen som ny version
   dashpost-push --check <namn> <katalog>                     validera på servern utan att publicera
   dashpost-push --versions <namn>                            lista versioner (JSON)
@@ -21,7 +22,8 @@ Katalogen ska ha index.html och dashboard.json {id, title, description, updated}
 Dolda filer hoppas över. Symlänkar och specialfiler stoppar. Tillåtna filändelser: html htm css js mjs json
 svg png webp jpg jpeg gif ico avif csv tsv txt md woff2.
 En datanyckel (läge data) får bara skicka data/*.json|csv|tsv|txt och dashboard.json (bara "updated" används);
-resten tas från aktuell version. --overlay gör samma sak för en full nyckel (inga filer tas bort).
+resten tas från aktuell version. Klienten frågar servern om nyckelns läge och skickar då bara de filerna, så samma
+katalog kan publiceras med båda sorters nycklar. --overlay gör samma sak för en full nyckel (inga filer tas bort).
 
 Miljö:
   DASHPOST_KEY       nyckeln (dpk_…), annars läses DASHPOST_KEY_FILE (standard ~/.config/dashpost/push.key)
@@ -71,18 +73,77 @@ call() {
   return 0
 }
 
-pack() { # <katalog> -> $TMP/upload.tar.gz
-  local dir="$1" bad
+# Det en datanyckel får skicka (samma regel som servern).
+DATA_RE='^\./(dashboard\.json|data(/[A-Za-z0-9][A-Za-z0-9._-]*)*(\.(json|csv|tsv|txt))?)?$'
+
+pack() { # <katalog> [data] -> $TMP/upload.tar.gz
+  local dir="$1" only="${2:-}" bad
   [ -d "$dir" ] || die "$dir: ingen katalog"
   bad="$(cd "$dir" && find . -name '.*' ! -name . -prune -o ! -type f ! -type d -print | head -5)"
   [ -z "$bad" ] || die "symlänkar/specialfiler är inte tillåtna: $(echo $bad)"
   (cd "$dir" && find . -name '.*' ! -name . -prune -o \( -type f -o -type d \) -print0 | LC_ALL=C sort -z |
+    if [ "$only" = data ]; then grep -zE "$DATA_RE"; else cat; fi |
     tar --null --no-recursion -T - --owner=0 --group=0 --numeric-owner -czf "$TMP/upload.tar.gz")
+  if [ "$only" = data ]; then
+    [ -f "$dir/dashboard.json" ] || die "$dir/dashboard.json saknas"
+    local skipped; skipped="$(cd "$dir" && find . -name '.*' ! -name . -prune -o -type f -print | grep -cvE "$DATA_RE" || true)"
+    [ "$skipped" = 0 ] || echo "dashpost-push: datanyckel – skickar bara dashboard.json och data/, $skipped andra filer hoppas över (layouten tas från aktuell version)" >&2
+  fi
   local size; size="$(stat -c %s "$TMP/upload.tar.gz")"
   [ "$size" -le $((20 * 1024 * 1024)) ] || die "arkivet är $size byte, gränsen är 20 MB"
 }
 
 valid_name() { [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || { echo "dashpost-push: ogiltigt namn: $1" >&2; exit 2; }; }
+
+init_dashboard() { # <namn> <katalog>
+  local name="$1" dir="$2" today; today="$(date -u +%F)"
+  mkdir -p "$dir/data"
+  cat > "$dir/dashboard.json" <<JSON
+{
+  "id": "$name",
+  "title": "$name",
+  "description": "",
+  "updated": "$today"
+}
+JSON
+  cat > "$dir/data/data.json" <<'JSON'
+[
+  {"label": "a", "value": 1},
+  {"label": "b", "value": 2}
+]
+JSON
+  cat > "$dir/index.html" <<HTML
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>$name</title>
+<link rel="stylesheet" href="../_shared/theme.css">
+<script src="../_shared/dash.js"></script>
+<script type="application/json" id="dash-sources">{"data": "data/data.json"}</script>
+</head>
+<body>
+<nav class="dash-bar"><a href="../">← Dashboards</a><a href="../_auth/logout">Log out</a></nav>
+<main class="dash-main">
+  <h1>$name</h1>
+  <table><thead><tr><th>Label</th><th>Value</th></tr></thead><tbody data-draw="rows"></tbody></table>
+</main>
+<script>
+dash.draw("rows", (el) => {
+  const d = dash.data("data");
+  if (d.status !== "ok") { el.textContent = d.status === "error" ? "Could not load data." : "Loading…"; return; }
+  el.replaceChildren(...d.data.map((r) => {
+    const tr = document.createElement("tr");
+    for (const v of [r.label, r.value]) { const td = document.createElement("td"); td.textContent = v; tr.append(td); }
+    return tr;
+  }));
+});
+</script>
+</body>
+</html>
+HTML
+}
 
 NOTE="" OVERLAY=0 MODE=push
 args=()
@@ -91,13 +152,23 @@ while [ $# -gt 0 ]; do
     --note) NOTE="${2?--note kräver text}"; shift 2 ;;
     --overlay) OVERLAY=1; shift ;;
     --url) URL="${2?--url kräver en adress}"; shift 2 ;;
-    --check|--versions|--get|--rollback|--list|--whoami) MODE="${1#--}"; shift ;;
+    --check|--versions|--get|--rollback|--list|--whoami|--init) MODE="${1#--}"; shift ;;
     -h|--help) usage; exit 0 ;;
     -*) echo "dashpost-push: okänd flagga $1" >&2; usage >&2; exit 2 ;;
     *) args+=("$1"); shift ;;
   esac
 done
 set -- "${args[@]+"${args[@]}"}"
+
+if [ "$MODE" = init ]; then
+  [ $# -eq 2 ] || { usage >&2; exit 2; }
+  valid_name "$1"
+  [ ! -e "$2" ] || [ -z "$(ls -A "$2")" ] || die "$2 finns och är inte tom"
+  init_dashboard "$1" "$2"
+  echo "Skapad: $2 (index.html, dashboard.json, data/data.json). Ändra och publicera med: dashpost-push $1 $2"
+  exit 0
+fi
+
 check_url
 TMP="$(mktemp -d)"
 
@@ -105,7 +176,12 @@ case "$MODE" in
   push|check)
     [ $# -eq 2 ] || { usage >&2; exit 2; }
     valid_name "$1"
-    pack "$2"
+    only=""
+    if [ "$OVERLAY" = 0 ]; then
+      mode="$(call GET /whoami | grep -o '"mode":"[a-z]*"' || true)"
+      [ "$mode" != '"mode":"data"' ] || only=data
+    fi
+    pack "$2" "$only"
     q=""; [ "$MODE" = check ] && q="dry_run=1"
     [ "$OVERLAY" = 1 ] && q="${q:+$q&}overlay=1"
     hdr=(-H "Content-Type: application/gzip")

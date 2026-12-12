@@ -41,6 +41,7 @@ bin/dashpost-push          remote client (bash + curl + tar)
 bin/dashpost-publish       local publishing from a directory on the server
 deploy/                    systemd units and nginx snippets (examples)
 examples/hello/            a minimal dashboard
+skills/dashpost/           skill that teaches AI agents to publish
 ```
 
 ## A dashboard
@@ -94,6 +95,7 @@ Then, from a laptop, CI or an agent's cloud session:
 ```sh
 export DASHPOST_URL=https://example.com/dashboard/_api/v1
 export DASHPOST_KEY=dpk_…                       # or a file: DASHPOST_KEY_FILE (default ~/.config/dashpost/push.key)
+dashpost-push --init sales ./sales              # new dashboard from the template (offline)
 dashpost-push --whoami
 dashpost-push --check sales ./sales              # validate only
 dashpost-push --note "Week 51" sales ./sales     # publish a new version
@@ -102,15 +104,21 @@ dashpost-push --get sales current ./copy
 dashpost-push --rollback sales 2026-12-12-140545
 ```
 
-With a `data` key, send a directory that contains only `dashboard.json` and `data/`; everything else is taken from
-the current version. An agent can fetch the client itself with its key:
+With a `data` key the client sends only `dashboard.json` and `data/` (it asks the server for the key's mode), and
+everything else is taken from the current version. So the same directory works with both kinds of keys. An agent can fetch the client itself with its key:
 
 ```sh
 curl -fsS -H @<(printf 'Authorization: Bearer %s\n' "$DASHPOST_KEY") \
   "$DASHPOST_URL/client/dashpost-push" -o dashpost-push && chmod +x dashpost-push
 ```
 
-### Advice for AI agents
+### AI agents
+
+[skills/dashpost/SKILL.md](skills/dashpost/SKILL.md) is a ready-made skill (Claude Code / Agent Skills format) that
+teaches an agent the workflow: fetch the client, `--get` the current version, change the data, `--check`, publish,
+roll back. Copy it to `~/.claude/skills/dashpost/` or your project's `.claude/skills/`.
+
+Advice:
 
 - Give agents `data` keys scoped to one dashboard, with a short expiry. Never give a `full` key to an environment
   that reads untrusted content: a prompt injection could then publish JavaScript to your site's origin.
