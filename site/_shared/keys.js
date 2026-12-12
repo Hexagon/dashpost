@@ -1,4 +1,4 @@
-// The API keys page: create, list and revoke your own keys, and show how to connect Claude.
+// The API keys page: how to connect Claude (connector or key), and create, list and revoke your own keys.
 const API = new URL("../_api/v1", location.href).href.replace(/\/$/, "");
 const $ = (id) => document.getElementById(id);
 
@@ -34,6 +34,7 @@ async function load() {
     $("off").textContent = `Could not load your keys: ${e.message}`;
     return;
   }
+  $("connector").hidden = false;
   $("create").hidden = false;
   $("mine").hidden = data.keys.length === 0;
   $("who").textContent = `Keys created by ${data.account}.`;
@@ -54,7 +55,10 @@ async function load() {
       b.addEventListener("click", async () => {
         if (!confirm(`Revoke the key "${k.name}" (${k.id})? Anything using it stops working at once.`)) return;
         try { await call(`/keys/${k.id}/revoke`, "POST", {}); } catch (e) { alert(e.message); }
-        load();
+        $("mcp-url").textContent = `${API}/mcp`;
+$("mcp-cli").textContent = `claude mcp add --transport http --scope user dashpost ${API}/mcp`;
+
+load();
       });
       td.append(b);
     }
@@ -65,9 +69,10 @@ async function load() {
 function showNew(k) {
   const host = location.origin;
   $("env").textContent = `DASHPOST_URL=${API}\nDASHPOST_KEY=${k.key}`;
+  $("host").textContent = location.host;
   $("skill").textContent =
-    `mkdir -p ~/.claude/skills/dashpost && curl -fsS -H "Authorization: Bearer $DASHPOST_KEY" \\\n` +
-    `  "$DASHPOST_URL/client/dashpost-skill" -o ~/.claude/skills/dashpost/SKILL.md`;
+    `mkdir -p ~/.claude/skills/dashpost && \\\n` +
+    `  curl -fsS ${API}/client/dashpost-skill -o ~/.claude/skills/dashpost/SKILL.md`;
   $("ask").textContent = k.mode === "full"
     ? `Use the dashpost skill to publish a dashboard called "sales" on ${host} that shows <what you want>.`
     : `Use the dashpost skill to update the data of the "sales" dashboard on ${host} with <the new numbers>.`;
@@ -89,7 +94,10 @@ $("form").addEventListener("submit", async (e) => {
     });
     status.textContent = "";
     showNew(k);
-    load();
+    $("mcp-url").textContent = `${API}/mcp`;
+$("mcp-cli").textContent = `claude mcp add --transport http --scope user dashpost ${API}/mcp`;
+
+load();
   } catch (err) {
     status.className = "error";
     status.textContent = err.message;
@@ -105,5 +113,8 @@ document.addEventListener("click", async (e) => {
     setTimeout(() => (e.target.textContent = "Copy"), 1500);
   } catch { /* select manually */ }
 });
+
+$("mcp-url").textContent = `${API}/mcp`;
+$("mcp-cli").textContent = `claude mcp add --transport http --scope user dashpost ${API}/mcp`;
 
 load();

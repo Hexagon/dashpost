@@ -1,16 +1,20 @@
 ---
-title: AI agents and scheduled tasks
-nav_title: Agents and schedules
+title: Cloud environments and schedules
+nav_title: Cloud and schedules
 parent: Using dashpost
-nav_order: 4
+nav_order: 5
 ---
 
 dashpost was built for this: Claude builds a dashboard or collects numbers on a schedule and publishes them, and
 you look at the result in the browser, with every earlier version one click away in the dropdown.
 
-## Connect Claude (once)
+**In the Claude apps and in Claude Code on your own machine, use the [connector](/use/claude/):** it needs no key.
+This page is for places where no one can log in: Claude Code cloud environments and their scheduled tasks, CI and
+cron. There Claude uses a key, the command-line client and the dashpost skill.
 
-The [API keys](/use/) page shows these with your key filled in, ready to copy.
+## Connect a cloud environment (once)
+
+Create a key on the **API keys** page. It shows these steps with your address and key filled in.
 
 **1. The key, as environment variables**
 
@@ -22,21 +26,22 @@ DASHPOST_KEY=dpk_…
 | Where Claude runs | Put them in |
 |---|---|
 | Claude Code on the web, cloud sessions and scheduled tasks | the environment's settings → **Environment variables**; also allow network access to your site's host |
-| Claude Code on your machine | your shell profile, or `"env"` in `~/.claude/settings.json` |
+| Claude Code on your machine | your shell profile, or `"env"` in `~/.claude/settings.json` (never a project's `.claude/settings.json`: it ends up in the repository) |
 
 **2. The skill**
 
 The skill teaches Claude the whole job: get the client, check the key, create or download a dashboard, validate,
-publish, report the link, and what each error means. Your server hands out the version that matches it:
+publish, report the link, and what each error means. Your server hands out the version that matches it, without a
+key (setup scripts don't see the environment variables, and the skill holds nothing secret):
 
 ```sh
-mkdir -p ~/.claude/skills/dashpost && curl -fsS -H "Authorization: Bearer $DASHPOST_KEY" \
-  "$DASHPOST_URL/client/dashpost-skill" -o ~/.claude/skills/dashpost/SKILL.md
+mkdir -p ~/.claude/skills/dashpost && \
+  curl -fsS https://your.site/dashboard/_api/v1/client/dashpost-skill -o ~/.claude/skills/dashpost/SKILL.md
 ```
 
 | Where Claude runs | Run it |
 |---|---|
-| cloud environment | in the environment's **Setup script**, so every new session has the skill |
+| cloud environment | in the environment's **Setup script**, so every new session has the skill (the host must be allowed) |
 | your machine | once, in a terminal |
 | a repository's sessions | save the file as `.claude/skills/dashpost/SKILL.md` in the repository and commit it |
 

@@ -2,6 +2,7 @@
 
 pub mod core;
 pub mod keys;
+pub mod mcp;
 pub mod oauth;
 pub mod setup;
 pub mod store;
