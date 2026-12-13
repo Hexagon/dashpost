@@ -6,6 +6,8 @@ GitHub release notes.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-13
+
 ### Fixed
 
 - Error messages that were still in Swedish (`not_found` for an unknown dashboard's versions, some manifest and
