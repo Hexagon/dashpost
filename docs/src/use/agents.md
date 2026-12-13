@@ -89,8 +89,7 @@ jobs:
           DASHPOST_URL: https://example.com/dashboard/_api/v1
           DASHPOST_KEY: ${{ secrets.DASHPOST_KEY }}
         run: |
-          curl -fsS -H @<(printf 'Authorization: Bearer %s\n' "$DASHPOST_KEY") \
-            "$DASHPOST_URL/client/dashpost-push" -o dashpost-push && chmod +x dashpost-push
+          curl -fsS "$DASHPOST_URL/client/dashpost-push" -o dashpost-push && chmod +x dashpost-push
           ./dashpost-push --note "Week $(date +%V)" sales ./site
 ```
 

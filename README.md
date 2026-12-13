@@ -15,7 +15,7 @@ environments, CI, cron) a scoped key, a one-file client and a skill do the same 
 [running](https://dashpost.56k.guru/run/) dashpost.
 
 > Status: early (0.x). It runs in production for one site, but the configuration surface may still change.
-> Code comments and [docs/DESIGN.md](docs/DESIGN.md) are in Swedish.
+> Code comments are in Swedish; the design notes in [docs/DESIGN.md](docs/DESIGN.md) are in English.
 
 ## Features
 
@@ -209,7 +209,11 @@ The URL prefix is currently fixed to `/dashboard/`.
 
 ```sh
 cargo test
+cargo clippy --all-targets
+bash -n bin/dashpost-push bin/dashpost-publish
 ```
+
+The same checks run in CI. The docs site is in `docs/` (ombryt, `strict_links`).
 
 The tests cover path traversal, symlinks and other special files, hidden files, file types, size limits, gzip
 bombs, key scopes and modes, pruning, rollback and the rootcard login flow.

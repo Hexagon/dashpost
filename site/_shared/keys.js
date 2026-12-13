@@ -29,7 +29,7 @@ async function load() {
     data = await call("/keys");
   } catch (e) {
     if (e.code === "disabled") { $("off").hidden = false; return; }
-    if (e.status === 401) { location.href = "../_auth/login?next=" + location.pathname; return; }
+    if (e.status === 401) { location.href = "../_auth/login?next=" + encodeURIComponent(location.pathname); return; }
     $("off").hidden = false;
     $("off").textContent = `Could not load your keys: ${e.message}`;
     return;
@@ -55,10 +55,7 @@ async function load() {
       b.addEventListener("click", async () => {
         if (!confirm(`Revoke the key "${k.name}" (${k.id})? Anything using it stops working at once.`)) return;
         try { await call(`/keys/${k.id}/revoke`, "POST", {}); } catch (e) { alert(e.message); }
-        $("mcp-url").textContent = `${API}/mcp`;
-$("mcp-cli").textContent = `claude mcp add --transport http --scope user dashpost ${API}/mcp`;
-
-load();
+        load();
       });
       td.append(b);
     }
@@ -95,10 +92,7 @@ $("form").addEventListener("submit", async (e) => {
     });
     status.textContent = "";
     showNew(k);
-    $("mcp-url").textContent = `${API}/mcp`;
-$("mcp-cli").textContent = `claude mcp add --transport http --scope user dashpost ${API}/mcp`;
-
-load();
+    load();
   } catch (err) {
     status.className = "error";
     status.textContent = err.message;

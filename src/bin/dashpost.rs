@@ -1,7 +1,7 @@
 //! dashpost: versionslagret och publicerings-API:t (se ../../docs/DESIGN.md).
 //!
-//! `dash-publish serve` är tjänsten (bara 127.0.0.1, nginx framför). Övriga underkommandon körs lokalt av ägaren till lagret:
-//! publicering från en katalog (bin/publish), migrering, rollback och nyckelhantering.
+//! `dashpost serve` är tjänsten (bara loopback, nginx framför). Övriga underkommandon körs lokalt av ägaren till lagret:
+//! publicering från en katalog (bin/dashpost-publish), migrering, rollback, `setup` och nyckelhantering.
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path as UrlPath, Query, State};
@@ -457,7 +457,7 @@ async fn versions(State(app): St, h: HeaderMap, UrlPath(name): UrlPath<String>) 
         return r;
     }
     match app.store.index(&name) {
-        Ok(ix) if ix.versions.is_empty() => err(StatusCode::NOT_FOUND, "not_found", "inga versioner"),
+        Ok(ix) if ix.versions.is_empty() => err(StatusCode::NOT_FOUND, "not_found", "no such dashboard"),
         Ok(ix) => Json(ix).into_response(),
         Err(e) => store_err(&e),
     }
@@ -579,10 +579,15 @@ struct SetCurrent {
     version: String,
 }
 
-async fn set_current(State(app): St, h: HeaderMap, UrlPath(name): UrlPath<String>, Json(b): Json<SetCurrent>) -> Response {
+/// Kroppen tolkas här och inte med `Json`-extraktorn, så att nyckeln kontrolleras först och fel blir vanliga
+/// JSON-fel (`invalid`) i stället för axums textsvar (Content-Type krävs inte).
+async fn set_current(State(app): St, h: HeaderMap, UrlPath(name): UrlPath<String>, body: Bytes) -> Response {
     let k = match writable(&app, &h, &name, "rollback") {
         Ok(k) => k,
         Err(r) => return r,
+    };
+    let Ok(b) = serde_json::from_slice::<SetCurrent>(&body) else {
+        return err(StatusCode::BAD_REQUEST, "invalid", "expected JSON {\"version\": \"YYYY-MM-DD-HHMMSS\"}");
     };
     let (app2, n2, v2) = (app.clone(), name.clone(), b.version.clone());
     let r = tokio::task::spawn_blocking(move || app2.store.set_current(&n2, &v2)).await;
@@ -1255,7 +1260,7 @@ fn cli(mut args: Vec<String>) -> Result<(), (i32, String)> {
                 root: opt(&mut rest, "--root-dir")?.unwrap_or_else(|| "/var/www/dashpost/dashboard".into()),
                 prefix: opt(&mut rest, "--prefix")?.unwrap_or_else(|| "/opt/dashpost".into()),
             };
-            let [out] = rest.as_slice() else { return Err(use_err("setup --origin URL [--user U] [--root-dir DIR] [--prefix DIR] <utkatalog>")) };
+            let [out] = rest.as_slice() else { return Err(use_err("setup --origin URL [--user U] [--root-dir DIR] [--prefix DIR] <out-dir>")) };
             let files = dashpost::setup::write(&o, Path::new(out)).map_err(e1)?;
             println!("Wrote {} files to {out}. Read {out}/INSTALL.md and run the steps there (needs sudo).", files.len());
             Ok(())
@@ -1289,7 +1294,7 @@ fn cli(mut args: Vec<String>) -> Result<(), (i32, String)> {
         }
         ["migrate"] => {
             for (n, v) in st.migrate_all(now()).map_err(s)? {
-                println!("Migrerad: {n} → {n}@{v}");
+                println!("Migrated: {n} → {n}@{v}");
                 audit(&cfg.audit, json!({"ip": "local", "action": "migrate", "dashboard": n, "version": v, "status": 200}));
             }
             Ok(())
@@ -1301,13 +1306,13 @@ fn cli(mut args: Vec<String>) -> Result<(), (i32, String)> {
         ["rollback", name, id] => {
             st.set_current(name, id).map_err(s)?;
             audit(&cfg.audit, json!({"ip": "local", "action": "rollback", "dashboard": name, "version": id, "status": 200}));
-            println!("Aktuell: {name}@{id}");
+            println!("Current: {name}@{id}");
             Ok(())
         }
         [p @ ("pin" | "unpin"), name, id] => st.set_pinned(name, id, *p == "pin").map_err(s),
         ["prune", name] => {
             let r = st.prune(name).map_err(s)?;
-            println!("Gallrade: {}", if r.is_empty() { "inga".into() } else { r.join(" ") });
+            println!("Pruned: {}", if r.is_empty() { "none".into() } else { r.join(" ") });
             Ok(())
         }
         ["regen"] => st.regen_list().map_err(s),
@@ -1321,14 +1326,14 @@ fn cli(mut args: Vec<String>) -> Result<(), (i32, String)> {
                 Some(_) => return Err(use_err("--mode data|full")),
             };
             let days: i64 = take_opt(&mut rest, "--days").map_err(|e| use_err(&e))?.unwrap_or_else(|| "90".into())
-                .parse().map_err(|_| use_err("--days: heltal"))?;
+                .parse().map_err(|_| use_err("--days: a whole number"))?;
             let out = take_opt(&mut rest, "--out").map_err(|e| use_err(&e))?;
             if !rest.is_empty() {
                 return Err(use_err(&format!("unknown: {}", rest.join(" "))));
             }
             let scopes = scope.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
             let mut keys = keys::load(&cfg.keys).map_err(e1)?;
-            let mut rnd = |b: &mut [u8]| getrandom::getrandom(b).expect("slump");
+            let mut rnd = |b: &mut [u8]| getrandom::getrandom(b).expect("random");
             let (k, token) = keys::new_key(&name, scopes, mode, days, now(), &mut rnd).map_err(|e| use_err(&e))?;
             if keys.iter().any(|x| x.id == k.id) {
                 return Err((1, "id collision, try again".into()));

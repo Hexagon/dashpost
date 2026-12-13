@@ -68,8 +68,23 @@ dash.draw("rows", (el) => {                 // draws every element with data-dra
 });
 ```
 
-Also: `dash.calc(id, {inputs, fn})` for derived data, `dash.params()` / `dash.setParams()` for URL parameters,
-and `dash.version` for the version being shown. The runtime adds the version dropdown by itself.
+| Function | |
+|---|---|
+| `dash.source(id, url)` | load a JSON file (relative URL); the same as an entry in `dash-sources` |
+| `dash.data(id)` | `{status: "loading" \| "ok" \| "error", data}` |
+| `dash.calc(id, {inputs, fn})` | derived data: `fn` gets the data of the `inputs` sources, and its result is `dash.data(id)` |
+| `dash.draw(name, fn)` | calls `fn(el)` for every element with `data-draw="name"`, whenever data or parameters change |
+| `dash.draw(name, {mount, update})` | as above, with `mount(el)` called once per element first |
+| `dash.params()`, `dash.setParams(obj)` | read and set URL parameters (`?region=north`); setting redraws |
+| `dash.version` | `{name, id, current, old}` for the version shown, once the version list is loaded (else `null`) |
+| `dash.esc(text)` | text made safe for `innerHTML` (below) |
+
+The runtime adds the version dropdown by itself: into an element with `data-dash-versions` if there is one, else
+into `<nav class="dash-bar">`, else floating. Old versions get a banner with a link to the current one. Turn both
+off with `<meta name="dash-versions" content="off">`.
+
+Keep the navigation bar from the template (`<nav class="dash-bar">` with links to `../` and `../_auth/logout`) and
+the content in `<main class="dash-main">`, so every dashboard looks and behaves the same.
 
 ## Show data safely
 

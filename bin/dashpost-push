@@ -50,7 +50,7 @@ check_url() {
   [ -n "$URL" ] || die "DASHPOST_URL is missing (e.g. https://example.com/dashboard/_api/v1, or --url)"
   case "$URL" in
     https://*) ;;
-    http://127.0.0.1:*|http://localhost:*) ;;
+    http://127.0.0.1|http://127.0.0.1[:/]*|http://localhost|http://localhost[:/]*) ;;
     *) die "DASHPOST_URL must be https:// (http only for 127.0.0.1/localhost)" ;;
   esac
 }
@@ -188,10 +188,8 @@ case "$MODE" in
     [ $# -eq 2 ] || { usage >&2; exit 2; }
     valid_name "$1"
     only=""
-    if [ "$OVERLAY" = 0 ]; then
-      mode="$(call GET /whoami | grep -o '"mode":"[a-z]*"' || true)"
-      [ "$mode" != '"mode":"data"' ] || only=data
-    fi
+    mode="$(call GET /whoami | grep -o '"mode":"[a-z]*"' || true)"
+    [ "$mode" != '"mode":"data"' ] || only=data
     pack "$2" "$only"
     q=""; [ "$MODE" = check ] && q="dry_run=1"
     [ "$OVERLAY" = 1 ] && q="${q:+$q&}overlay=1"

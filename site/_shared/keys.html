@@ -23,7 +23,8 @@
     connector for the organization first.</p>
     <div class="copy"><pre id="mcp-url"></pre><button data-copy="mcp-url">Copy</button></div>
     <h3>Claude Code</h3>
-    <p>The same connector, in a terminal (then <code>/mcp</code> in Claude Code to log in):</p>
+    <p>The same connector, in a terminal. Add <code>--header "Authorization: Bearer dpk_…"</code> with a key, or run
+    <code>/mcp</code> in Claude Code afterwards to log in:</p>
     <div class="copy"><pre id="mcp-cli"></pre><button data-copy="mcp-cli">Copy</button></div>
     <p>Then ask, for example: <i>Publish a dashpost dashboard called "sales" that shows &lt;what you want&gt;.</i></p>
   </section>
@@ -58,7 +59,7 @@
     <h3>Claude apps: the connector's request header</h3>
     <p>Header name <code>Authorization</code>, value:</p>
     <div class="copy"><pre id="header"></pre><button data-copy="header">Copy</button></div>
-    <h3>Or for Claude Code cloud environments and scripts:</h3>
+    <p class="muted">Or, for Claude Code cloud environments and scripts:</p>
     <h3>1. Give Claude the key</h3>
     <p>Claude Code on the web: the environment's settings → <b>Environment variables</b>, and allow network access to
     <b id="host"></b>. On your own machine: your shell profile, or <code>~/.claude/settings.json</code> under

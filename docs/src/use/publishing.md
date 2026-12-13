@@ -13,12 +13,11 @@ export DASHPOST_KEY=dpk_…
 
 ## Get the client
 
-`dashpost-push` is a single bash script that needs only `bash`, `curl` and `tar`. The server hands it out to
-anyone with a key:
+`dashpost-push` is a single bash script that needs only `bash`, `curl` and `tar`. The server hands out the version
+that matches it, without a key (the script holds nothing secret):
 
 ```sh
-curl -fsS -H @<(printf 'Authorization: Bearer %s\n' "$DASHPOST_KEY") \
-  "$DASHPOST_URL/client/dashpost-push" -o dashpost-push && chmod +x dashpost-push
+curl -fsS "$DASHPOST_URL/client/dashpost-push" -o dashpost-push && chmod +x dashpost-push
 ./dashpost-push --whoami
 ```
 
@@ -73,8 +72,10 @@ dashpost-push --whoami                               about the key
 ```
 
 `--overlay` (full key) lays the files on top of the current version instead of replacing it; nothing is removed.
+With a data key every upload works that way, with or without `--overlay`.
 `--url <address>` overrides `DASHPOST_URL`. The key can also be in a file named by `DASHPOST_KEY_FILE` (default
-`~/.config/dashpost/push.key`). The client refuses `http://` except to `127.0.0.1` and `localhost`. Exit codes:
+`~/.config/dashpost/push.key`). The client refuses `http://` except to `127.0.0.1` and `localhost`. On an HTTP error it prints the server's JSON
+answer to stderr. Exit codes:
 0 ok, 1 error (validation, key, network), 2 wrong usage.
 
 ## When it fails
@@ -88,7 +89,7 @@ Errors come back as JSON, `{"error": "<code>", "message": "…"}`:
 | `out_of_scope` | 403 | the key does not cover that dashboard |
 | `browser` | 403 | a write came from a browser (it had an `Origin` header); writes only work from scripts |
 | `not_found` | 404 | no such dashboard or version (a data key cannot create a dashboard) |
-| – | 413 | the upload is larger than 20 MB |
+| – | 413 | the upload is larger than 20 MB (the answer comes from nginx or the server, not as JSON) |
 | `rate_limited` | 429 | too many publishes (30 per key and hour) or too many wrong keys from your IP (10 locks it for 15 minutes) |
 | `busy` | 503 | the server is handling other uploads; try again in a minute |
 | `quota` | 507 | the dashboard or the server is full; ask the server owner |

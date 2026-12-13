@@ -179,7 +179,7 @@ pub fn unpack(body: &[u8], dir: &Path, kind: Kind, lim: &Limits) -> Result<(), E
     let mut w = Writer::new(dir, kind, lim);
     let entries = ar.entries().map_err(|e| Error::Invalid(format!("not a tar archive: {e}")))?;
     for e in entries {
-        let mut e = e.map_err(|e| Error::Invalid(format!("trasigt tar-arkiv: {e}")))?;
+        let mut e = e.map_err(|e| Error::Invalid(format!("broken tar archive: {e}")))?;
         let ty = e.header().entry_type();
         let path = String::from_utf8(e.path_bytes().into_owned())
             .map_err(|_| Error::Invalid("path is not UTF-8".into()))?;
@@ -188,7 +188,7 @@ pub fn unpack(body: &[u8], dir: &Path, kind: Kind, lim: &Limits) -> Result<(), E
             tar::EntryType::XGlobalHeader => continue,
             tar::EntryType::Directory => w.dir(&path)?,
             tar::EntryType::Regular | tar::EntryType::Continuous => {
-                let size = e.header().size().map_err(|_| Error::Invalid("trasigt tar-huvud".into()))?;
+                let size = e.header().size().map_err(|_| Error::Invalid("broken tar header".into()))?;
                 w.file(&path, size, &mut e)?;
             }
             other => return invalid(format!("{path}: only regular files and directories are allowed (type {other:?})")),
@@ -278,7 +278,7 @@ impl<'a> Writer<'a> {
             p.push(c);
             match fs::symlink_metadata(&p) {
                 Ok(m) if m.is_dir() && !m.file_type().is_symlink() => {}
-                Ok(_) => return invalid(format!("{rel}: krockar med en fil")),
+                Ok(_) => return invalid(format!("{rel}: clashes with a file of the same name")),
                 Err(_) => {
                     fs::create_dir(&p).map_err(io_err(p.display()))?;
                     fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).map_err(io_err(p.display()))?;
@@ -334,7 +334,7 @@ impl<'a> Writer<'a> {
             .map_err(|e| Error::Invalid(format!("{rel}: {e}")))?;
         let n = io::copy(&mut r.take(size), &mut f).map_err(|e| Error::Invalid(format!("{rel}: {e}")))?;
         if n != size {
-            return invalid(format!("{rel}: avkortad"));
+            return invalid(format!("{rel}: truncated"));
         }
         fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).map_err(io_err(p.display()))?;
         Ok(())
@@ -378,7 +378,7 @@ fn sha256_file(p: &Path) -> Result<String, Error> {
 /// Kontrollerar dashboard.json och returnerar objektet.
 pub fn check_manifest(bytes: &[u8], name: &str) -> Result<Map<String, Value>, Error> {
     let v: Value = serde_json::from_slice(bytes).map_err(|e| Error::Invalid(format!("dashboard.json: {e}")))?;
-    let Value::Object(m) = v else { return invalid("dashboard.json ska vara ett objekt") };
+    let Value::Object(m) = v else { return invalid("dashboard.json must be a JSON object") };
     for k in m.keys() {
         if !MANIFEST_KEYS.contains(&k.as_str()) && !k.starts_with("x-") {
             return invalid(format!("dashboard.json: unknown field {k:?} (allowed: {}, x-…)", MANIFEST_KEYS.join(", ")));
@@ -386,11 +386,11 @@ pub fn check_manifest(bytes: &[u8], name: &str) -> Result<Map<String, Value>, Er
     }
     let s = |k: &str| m.get(k).and_then(Value::as_str);
     if s("id") != Some(name) {
-        return invalid(format!("dashboard.json: id ska vara {name:?}"));
+        return invalid(format!("dashboard.json: id must be {name:?} (the dashboard's name)"));
     }
     match s("title") {
         Some(t) if !t.trim().is_empty() && t.chars().count() <= 120 => {}
-        _ => return invalid("dashboard.json: title ska vara text, 1–120 tecken"),
+        _ => return invalid("dashboard.json: title must be text, 1–120 characters"),
     }
     match s("description") {
         Some(t) if t.chars().count() <= 500 => {}
@@ -449,7 +449,7 @@ pub struct Version {
     /// `updated` ur versionens dashboard.json.
     pub updated: String,
     pub title: String,
-    /// Nyckelns namn, `lokal` eller `migrering`.
+    /// Nyckelns namn, `local` eller `migrering`.
     pub by: String,
     /// Nyckelns id (inte hemligt).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -535,7 +535,7 @@ impl Store {
 
     pub fn index(&self, name: &str) -> Result<Index, Error> {
         if !valid_name(name) {
-            return Err(Error::NotFound(name.into()));
+            return Err(Error::NotFound(format!("{name}: no such dashboard")));
         }
         match fs::read(self.index_path(name)) {
             Ok(b) => serde_json::from_slice(&b).map_err(|e| Error::Io(format!("{name}.json: {e}"))),
